@@ -1,0 +1,153 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "projects")
+data class ProjectEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val script: String,
+    val creationModeName: String = "SCRIPT_TO_MOTION",
+    val aspectRatioName: String,
+    val visualStyleName: String,
+    val voiceLanguageName: String,
+    val speechRate: Float,
+    val speechPitch: Float,
+    val detectedLocaleTag: String,
+    val exportedMp4Path: String?,
+    val createdAtMs: Long,
+)
+
+@Entity(
+    tableName = "scenes",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index("projectId")],
+)
+data class SceneEntity(
+    @PrimaryKey val id: String,
+    val projectId: String,
+    val sceneIndex: Int,
+    val narrationText: String,
+    val motionHeadline: String,
+    val captionSubtitle: String,
+    val motionTemplateName: String,
+    val transitionTypeName: String,
+    val clipSearchQuery: String,
+    val fallbackClipQuery: String = "",
+    val aiImagePrompt: String,
+    val accentHex: Long,
+    val durationMs: Long,
+    val clipLocalPath: String?,
+    val clipThumbnailUrl: String?,
+    val clipIsVideo: Boolean,
+    val voiceoverWavPath: String?,
+    val userPickedUri: String?,
+)
+
+data class ProjectWithScenes(
+    @Embedded val project: ProjectEntity,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "projectId",
+    )
+    val scenes: List<SceneEntity>,
+)
+
+@Dao
+interface ScriptReelDao {
+    @Transaction
+    @Query("SELECT * FROM projects ORDER BY createdAtMs DESC")
+    fun observeAllProjects(): Flow<List<ProjectWithScenes>>
+
+    @Transaction
+    @Query("SELECT * FROM projects WHERE id = :projectId LIMIT 1")
+    fun observeProject(projectId: String): Flow<ProjectWithScenes?>
+
+    @Transaction
+    @Query("SELECT * FROM projects WHERE id = :projectId LIMIT 1")
+    suspend fun getProjectById(projectId: String): ProjectWithScenes?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProject(project: ProjectEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScenes(scenes: List<SceneEntity>)
+
+    @Query("DELETE FROM scenes WHERE projectId = :projectId")
+    suspend fun deleteScenesForProject(projectId: String)
+
+    @Transaction
+    suspend fun saveProjectWithScenes(project: ProjectEntity, scenes: List<SceneEntity>) {
+        insertProject(project)
+        deleteScenesForProject(project.id)
+        insertScenes(scenes)
+    }
+
+    @Query("UPDATE projects SET exportedMp4Path = :mp4Path WHERE id = :projectId")
+    suspend fun updateExportedMp4Path(projectId: String, mp4Path: String?)
+
+    @Query("DELETE FROM projects WHERE id = :projectId")
+    suspend fun deleteProject(projectId: String)
+}
+
+@Database(
+    entities = [ProjectEntity::class, SceneEntity::class],
+    version = 2,
+    exportSchema = false,
+)
+abstract class ScriptReelDatabase : RoomDatabase() {
+    abstract fun dao(): ScriptReelDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: ScriptReelDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN creationModeName TEXT NOT NULL DEFAULT 'SCRIPT_TO_MOTION'"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN fallbackClipQuery TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
+        fun getInstance(context: Context): ScriptReelDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    ScriptReelDatabase::class.java,
+                    "scriptreel.db"
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
+            }
+        }
+    }
+}

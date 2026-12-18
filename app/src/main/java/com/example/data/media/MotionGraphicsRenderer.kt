@@ -1,0 +1,660 @@
+package com.example.data.media
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import com.example.data.model.MotionTemplate
+import com.example.data.model.SceneItem
+import com.example.data.model.TransitionType
+import com.example.data.model.VisualStyle
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+object MotionGraphicsRenderer {
+
+    fun drawSceneFrame(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        scene: SceneItem,
+        visualStyle: VisualStyle,
+        frames: List<Bitmap>,
+        sceneProgress: Float, // 0f..1f
+        globalProgress: Float, // 0f..1f
+        sceneNumber: Int,
+        totalScenes: Int,
+        isRealClipsFocus: Boolean = false,
+    ) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val p = sceneProgress.coerceIn(0f, 1f)
+        val accentColor = scene.accentHex.toInt()
+        val secondaryColor = visualStyle.secondaryHex.toInt()
+        val bgColor = visualStyle.bgHex.toInt()
+
+        // 1. Base studio backdrop
+        canvas.drawColor(bgColor)
+
+        canvas.save()
+        // Apply scene intro transition over first 16% of scene
+        applyEntryTransition(canvas, w, h, p, scene.transitionType)
+
+        // 2. Render matched video clip frames or Ken Burns backdrop
+        if (frames.isNotEmpty()) {
+            val frameIdx = if (frames.size > 1) {
+                (p * frames.size).toInt().coerceIn(0, frames.size - 1)
+            } else {
+                0
+            }
+            val bmp = frames[frameIdx]
+            drawKenBurnsBitmap(
+                canvas = canvas,
+                w = w,
+                h = h,
+                bmp = bmp,
+                progress = if (frames.size > 1 && isRealClipsFocus) p * 0.35f else p,
+                sceneIndex = sceneNumber,
+            )
+        } else {
+            drawAtmosphericGradient(canvas, w, h, accentColor, secondaryColor, bgColor, p)
+        }
+
+        // 3. Cinematic vignette & contrast scrim (lighter in Real Clips mode so video footage stays vivid)
+        drawContrastScrim(canvas, w, h, bgColor, lighter = isRealClipsFocus && frames.isNotEmpty())
+
+        // 4. Kinetic background motion graphics (subtle when real video clips are playing)
+        if (!isRealClipsFocus || frames.isEmpty()) {
+            drawKineticBackdrop(canvas, w, h, accentColor, secondaryColor, p)
+        }
+
+        // 5. Template-specific motion graphics & kinetic typography
+        when (scene.motionTemplate) {
+            MotionTemplate.KINETIC_TYPOGRAPHY ->
+                drawKineticTypographyTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
+
+            MotionTemplate.LOWER_THIRD_SPLIT ->
+                drawSplitLowerThirdTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
+
+            MotionTemplate.SPOTLIGHT_CARD ->
+                drawSpotlightCardTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
+
+            MotionTemplate.DATA_PULSE_BARS ->
+                drawWaveformPulseTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
+
+            MotionTemplate.CINEMATIC_CAPTION ->
+                drawCinemaFrameTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
+        }
+
+        canvas.restore()
+
+        // 6. Top scene progress pills (always pinned cleanly above transitions)
+        drawStoryProgressHeader(canvas, w, h, accentColor, sceneNumber, totalScenes, p, globalProgress)
+    }
+
+    private fun applyEntryTransition(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        progress: Float,
+        transition: TransitionType,
+    ) {
+        val t = (progress / 0.16f).coerceIn(0f, 1f)
+        val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+        when (transition) {
+            TransitionType.SLIDE_LEFT -> {
+                canvas.translate((1f - eased) * w * 0.22f, 0f)
+            }
+            TransitionType.ZOOM_PUSH -> {
+                val scale = 1.12f - 0.12f * eased
+                canvas.scale(scale, scale, w / 2f, h / 2f)
+            }
+            TransitionType.WIPE_UP -> {
+                canvas.translate(0f, (1f - eased) * h * 0.10f)
+            }
+            TransitionType.CROSSFADE -> {
+                val scale = 1.04f - 0.04f * eased
+                canvas.scale(scale, scale, w / 2f, h / 2f)
+            }
+        }
+    }
+
+    private fun drawKenBurnsBitmap(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        bmp: Bitmap,
+        progress: Float,
+        sceneIndex: Int,
+    ) {
+        val bw = bmp.width.toFloat().coerceAtLeast(1f)
+        val bh = bmp.height.toFloat().coerceAtLeast(1f)
+        val baseScale = maxOf(w / bw, h / bh)
+        val zoom = if (sceneIndex % 2 == 0) {
+            1.02f + 0.10f * progress
+        } else {
+            1.12f - 0.10f * progress
+        }
+        val scale = baseScale * zoom
+        val scaledW = bw * scale
+        val scaledH = bh * scale
+        val panX = ((sceneIndex % 3) - 1) * (scaledW - w) * 0.25f * progress
+        val left = (w - scaledW) / 2f + panX
+        val top = (h - scaledH) / 2f
+
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        canvas.drawBitmap(bmp, null, RectF(left, top, left + scaledW, top + scaledH), paint)
+    }
+
+    private fun drawAtmosphericGradient(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        accent: Int,
+        secondary: Int,
+        bg: Int,
+        p: Float,
+    ) {
+        val cx = w * (0.25f + 0.5f * sin(p * PI).toFloat())
+        val cy = h * (0.3f + 0.2f * cos(p * PI).toFloat())
+        val radial = RadialGradient(
+            cx,
+            cy,
+            maxOf(w, h) * 0.85f,
+            intArrayOf(withAlpha(accent, 115), withAlpha(secondary, 65), bg),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = radial }
+        canvas.drawRect(0f, 0f, w, h, paint)
+    }
+
+    private fun drawContrastScrim(canvas: Canvas, w: Float, h: Float, bgColor: Int, lighter: Boolean = false) {
+        val alphas = if (lighter) {
+            intArrayOf(125, 22, 75, 195)
+        } else {
+            intArrayOf(175, 70, 145, 235)
+        }
+        val gradient = LinearGradient(
+            0f,
+            0f,
+            0f,
+            h,
+            intArrayOf(
+                withAlpha(bgColor, alphas[0]),
+                withAlpha(bgColor, alphas[1]),
+                withAlpha(bgColor, alphas[2]),
+                withAlpha(bgColor, alphas[3]),
+            ),
+            floatArrayOf(0f, 0.35f, 0.68f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        val paint = Paint().apply { shader = gradient }
+        canvas.drawRect(0f, 0f, w, h, paint)
+    }
+
+    private fun drawKineticBackdrop(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        accent: Int,
+        secondary: Int,
+        p: Float,
+    ) {
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(Color.WHITE, 18)
+            strokeWidth = maxOf(1f, min(w, h) * 0.002f)
+            style = Paint.Style.STROKE
+        }
+        // Subtle kinetic orbital rings
+        val ringRadius = min(w, h) * (0.36f + 0.05f * sin(p * 2f * PI).toFloat())
+        canvas.drawCircle(w * 0.82f, h * 0.24f, ringRadius, linePaint)
+        linePaint.color = withAlpha(accent, 48)
+        canvas.drawCircle(w * 0.18f, h * 0.72f, ringRadius * 0.7f, linePaint)
+
+        // Floating luminous particles
+        val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        for (i in 0 until 10) {
+            val phase = (p + i * 0.13f) % 1f
+            val px = w * ((0.1f + (i * 0.19f) % 0.8f) + 0.04f * sin(phase * 2f * PI).toFloat())
+            val py = h * (1f - phase)
+            val radius = min(w, h) * (0.004f + (i % 3) * 0.0025f)
+            particlePaint.color = if (i % 2 == 0) withAlpha(accent, 110) else withAlpha(secondary, 110)
+            canvas.drawCircle(px, py, radius, particlePaint)
+        }
+    }
+
+    private fun drawKineticTypographyTemplate(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        accent: Int,
+        secondary: Int,
+        p: Float,
+    ) {
+        val minDim = min(w, h)
+        val padX = w * 0.09f
+        val maxTextW = (w - padX * 2f).toInt().coerceAtLeast(100)
+
+        // Animated reveal progress
+        val reveal = (p / 0.35f).coerceIn(0f, 1f)
+        val slideY = (1f - easeOutCubic(reveal)) * minDim * 0.06f
+
+        // Accent pill tag
+        drawTagBadge(canvas, padX, h * 0.33f + slideY, minDim, accent, "SCENE ${scene.sceneIndex + 1}")
+
+        // Kinetic word-by-word headline
+        val headlineText = animatedWords(scene.motionHeadline, p)
+        val titleSize = minDim * 0.072f
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = titleSize
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(minDim * 0.012f, 0f, minDim * 0.005f, Color.argb(160, 0, 0, 0))
+        }
+        val titleTop = h * 0.40f + slideY
+        val titleHeight = drawWrappedText(canvas, headlineText, titlePaint, padX, titleTop, maxTextW)
+
+        // Glowing kinetic underline bar
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                padX, 0f, padX + w * 0.5f, 0f,
+                accent, secondary, Shader.TileMode.CLAMP
+            )
+        }
+        val barW = (w * 0.38f) * easeOutCubic((p / 0.4f).coerceIn(0f, 1f))
+        val barTop = titleTop + titleHeight + minDim * 0.024f
+        canvas.drawRoundRect(
+            RectF(padX, barTop, padX + barW, barTop + minDim * 0.010f),
+            minDim * 0.005f,
+            minDim * 0.005f,
+            barPaint,
+        )
+
+        drawSubtitleDock(canvas, w, h, scene.captionSubtitle, accent, p)
+    }
+
+    private fun drawSplitLowerThirdTemplate(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        accent: Int,
+        secondary: Int,
+        p: Float,
+    ) {
+        val minDim = min(w, h)
+        val padX = w * 0.08f
+        val cardTop = h * 0.56f
+        val cardBottom = h * 0.84f
+        val slide = (1f - easeOutCubic((p / 0.25f).coerceIn(0f, 1f))) * w * 0.15f
+
+        val cardRect = RectF(padX - slide, cardTop, w - padX - slide, cardBottom)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 14, 19, 30)
+        }
+        canvas.drawRoundRect(cardRect, minDim * 0.032f, minDim * 0.032f, bgPaint)
+
+        // Left vertical accent stripe
+        val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, cardTop, 0f, cardBottom, accent, secondary, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(
+            RectF(cardRect.left, cardRect.top, cardRect.left + minDim * 0.016f, cardRect.bottom),
+            minDim * 0.01f,
+            minDim * 0.01f,
+            stripePaint,
+        )
+
+        val innerX = cardRect.left + minDim * 0.045f
+        val maxTextW = (cardRect.width() - minDim * 0.08f).toInt().coerceAtLeast(100)
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.056f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val titleH = drawWrappedText(
+            canvas,
+            animatedWords(scene.motionHeadline, p),
+            titlePaint,
+            innerX,
+            cardTop + minDim * 0.04f,
+            maxTextW,
+        )
+
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(220, 214, 224, 240)
+            textSize = minDim * 0.034f
+        }
+        drawWrappedText(
+            canvas,
+            scene.captionSubtitle,
+            subPaint,
+            innerX,
+            cardTop + minDim * 0.058f + titleH,
+            maxTextW,
+        )
+    }
+
+    private fun drawSpotlightCardTemplate(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        accent: Int,
+        secondary: Int,
+        p: Float,
+    ) {
+        val minDim = min(w, h)
+        val cx = w / 2f
+        val cy = h * 0.48f
+        val scale = 0.90f + 0.10f * easeOutCubic((p / 0.25f).coerceIn(0f, 1f))
+
+        canvas.save()
+        canvas.scale(scale, scale, cx, cy)
+
+        val cardW = w * 0.84f
+        val cardH = h * 0.34f
+        val rect = RectF(cx - cardW / 2f, cy - cardH / 2f, cx + cardW / 2f, cy + cardH / 2f)
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(175, 16, 22, 36)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = minDim * 0.005f
+            shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, accent, secondary, Shader.TileMode.CLAMP)
+        }
+        val radius = minDim * 0.04f
+        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+        canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+        val textPad = minDim * 0.048f
+        val maxW = (rect.width() - textPad * 2).toInt().coerceAtLeast(100)
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.058f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        drawWrappedText(
+            canvas,
+            animatedWords(scene.motionHeadline, p),
+            titlePaint,
+            rect.left + textPad,
+            rect.top + textPad * 1.2f,
+            maxW,
+            Layout.Alignment.ALIGN_CENTER,
+        )
+
+        canvas.restore()
+        drawSubtitleDock(canvas, w, h, scene.captionSubtitle, accent, p)
+    }
+
+    private fun drawWaveformPulseTemplate(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        accent: Int,
+        secondary: Int,
+        p: Float,
+    ) {
+        val minDim = min(w, h)
+        val padX = w * 0.09f
+        val maxW = (w - padX * 2).toInt().coerceAtLeast(100)
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.064f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        drawWrappedText(
+            canvas,
+            animatedWords(scene.motionHeadline, p),
+            titlePaint,
+            padX,
+            h * 0.34f,
+            maxW,
+        )
+
+        // Animated audio-reactive equalizer waveform bars
+        val barCount = 24
+        val totalBarAreaW = w * 0.78f
+        val startX = (w - totalBarAreaW) / 2f
+        val step = totalBarAreaW / barCount
+        val barW = step * 0.56f
+        val baseY = h * 0.65f
+        val maxBarH = minDim * 0.14f
+
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(startX, 0f, startX + totalBarAreaW, 0f, accent, secondary, Shader.TileMode.CLAMP)
+        }
+        for (i in 0 until barCount) {
+            val wave = 0.25f + 0.75f * kotlin.math.abs(sin((p * 8f + i * 0.45f) * PI).toFloat())
+            val bh = maxBarH * wave
+            val left = startX + i * step
+            canvas.drawRoundRect(
+                RectF(left, baseY - bh / 2f, left + barW, baseY + bh / 2f),
+                barW / 2f,
+                barW / 2f,
+                barPaint,
+            )
+        }
+
+        drawSubtitleDock(canvas, w, h, scene.captionSubtitle, accent, p)
+    }
+
+    private fun drawCinemaFrameTemplate(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        accent: Int,
+        secondary: Int,
+        p: Float,
+    ) {
+        val minDim = min(w, h)
+        // Subtle letterbox cinema bars
+        val barH = h * 0.075f
+        val letterPaint = Paint().apply { color = Color.argb(230, 6, 8, 12) }
+        canvas.drawRect(0f, 0f, w, barH, letterPaint)
+        canvas.drawRect(0f, h - barH, w, h, letterPaint)
+
+        val padX = w * 0.09f
+        val maxW = (w - padX * 2).toInt().coerceAtLeast(100)
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.062f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        drawWrappedText(
+            canvas,
+            animatedWords(scene.motionHeadline, p),
+            titlePaint,
+            padX,
+            h * 0.46f,
+            maxW,
+            Layout.Alignment.ALIGN_CENTER,
+        )
+
+        // Glowing corner viewfinders
+        val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(secondary, 180)
+            style = Paint.Style.STROKE
+            strokeWidth = minDim * 0.006f
+        }
+        val m = minDim * 0.06f
+        val len = minDim * 0.055f
+        val path = Path().apply {
+            moveTo(m, barH + m + len); lineTo(m, barH + m); lineTo(m + len, barH + m)
+            moveTo(w - m - len, barH + m); lineTo(w - m, barH + m); lineTo(w - m, barH + m + len)
+        }
+        canvas.drawPath(path, bracketPaint)
+
+        drawSubtitleDock(canvas, w, h, scene.captionSubtitle, accent, p)
+    }
+
+    private fun drawSubtitleDock(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        subtitle: String,
+        accent: Int,
+        p: Float,
+    ) {
+        if (subtitle.isBlank()) return
+        val minDim = min(w, h)
+        val padX = w * 0.08f
+        val boxTop = h * 0.76f
+        val alpha = ((p / 0.18f).coerceIn(0f, 1f) * 215).toInt()
+
+        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alpha, 12, 16, 26)
+        }
+        val accentDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(accent, alpha)
+        }
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha * 1.15f).toInt().coerceAtMost(255), 243, 246, 252)
+            textSize = minDim * 0.036f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+
+        val maxTextW = (w - padX * 2f - minDim * 0.08f).toInt().coerceAtLeast(80)
+        val layout = StaticLayout.Builder.obtain(subtitle, 0, subtitle.length, textPaint, maxTextW)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setMaxLines(3)
+            .build()
+
+        val boxH = layout.height + minDim * 0.045f
+        val rect = RectF(padX, boxTop, w - padX, boxTop + boxH)
+        canvas.drawRoundRect(rect, minDim * 0.024f, minDim * 0.024f, boxPaint)
+        canvas.drawCircle(
+            rect.left + minDim * 0.03f,
+            rect.top + minDim * 0.04f,
+            minDim * 0.008f,
+            accentDot,
+        )
+
+        canvas.save()
+        canvas.translate(rect.left + minDim * 0.055f, rect.top + minDim * 0.022f)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private fun drawTagBadge(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        minDim: Float,
+        accent: Int,
+        label: String,
+    ) {
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = minDim * 0.026f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textW = textPaint.measureText(label)
+        val padH = minDim * 0.024f
+        val padV = minDim * 0.012f
+        val rect = RectF(x, y, x + textW + padH * 2f, y + textPaint.textSize + padV * 2f)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, bgPaint)
+        canvas.drawText(label, x + padH, y + padV + textPaint.textSize * 0.82f, textPaint)
+    }
+
+    private fun drawStoryProgressHeader(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        accent: Int,
+        sceneNumber: Int,
+        totalScenes: Int,
+        sceneProgress: Float,
+        globalProgress: Float,
+    ) {
+        if (totalScenes <= 0) return
+        val minDim = min(w, h)
+        val padX = w * 0.05f
+        val topY = h * 0.032f
+        val gap = minDim * 0.012f
+        val totalBarW = w - padX * 2f
+        val segW = (totalBarW - gap * (totalScenes - 1)) / totalScenes
+        val barH = minDim * 0.007f
+
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(85, 255, 255, 255) }
+        val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+
+        for (i in 0 until totalScenes) {
+            val left = padX + i * (segW + gap)
+            val rect = RectF(left, topY, left + segW, topY + barH)
+            canvas.drawRoundRect(rect, barH / 2f, barH / 2f, trackPaint)
+            val fillRatio = when {
+                i < sceneNumber -> 1f
+                i == sceneNumber -> sceneProgress.coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (fillRatio > 0f) {
+                canvas.drawRoundRect(
+                    RectF(left, topY, left + segW * fillRatio, topY + barH),
+                    barH / 2f,
+                    barH / 2f,
+                    activePaint,
+                )
+            }
+        }
+    }
+
+    private fun drawWrappedText(
+        canvas: Canvas,
+        text: String,
+        paint: TextPaint,
+        x: Float,
+        y: Float,
+        maxWidth: Int,
+        alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+    ): Float {
+        if (text.isBlank()) return 0f
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, maxWidth)
+            .setAlignment(alignment)
+            .setLineSpacing(0f, 1.08f)
+            .build()
+        canvas.save()
+        canvas.translate(x, y)
+        layout.draw(canvas)
+        canvas.restore()
+        return layout.height.toFloat()
+    }
+
+    private fun animatedWords(text: String, progress: Float): String {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.size <= 1) return text
+        val revealProgress = (progress / 0.38f).coerceIn(0f, 1f)
+        val count = (1 + (words.size - 1) * revealProgress).toInt().coerceIn(1, words.size)
+        return words.take(count).joinToString(" ")
+    }
+
+    private fun easeOutCubic(x: Float): Float {
+        val inv = 1f - x.coerceIn(0f, 1f)
+        return 1f - inv * inv * inv
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int {
+        return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+    }
+}

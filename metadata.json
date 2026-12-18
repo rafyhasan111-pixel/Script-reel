@@ -1,0 +1,6 @@
+{
+  "name": "ScriptReel",
+  "description": "AI-powered script-to-video studio that transforms written scripts into motion graphic videos with matched clips and voiceover.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,116 @@
+package com.example.data.local
+
+import com.example.data.model.AspectRatioOption
+import com.example.data.model.CreationMode
+import com.example.data.model.MotionTemplate
+import com.example.data.model.SceneItem
+import com.example.data.model.TransitionType
+import com.example.data.model.VideoProject
+import com.example.data.model.VisualStyle
+import com.example.data.model.VoiceLanguageOption
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class ProjectRepository(private val dao: ScriptReelDao) {
+
+    fun observeProjects(): Flow<List<VideoProject>> =
+        dao.observeAllProjects().map { list -> list.map { it.toDomain() } }
+
+    fun observeProject(projectId: String): Flow<VideoProject?> =
+        dao.observeProject(projectId).map { it?.toDomain() }
+
+    suspend fun getProject(projectId: String): VideoProject? =
+        dao.getProjectById(projectId)?.toDomain()
+
+    suspend fun saveProject(project: VideoProject) {
+        val projectEntity = ProjectEntity(
+            id = project.id,
+            title = project.title,
+            script = project.script,
+            creationModeName = project.creationMode.name,
+            aspectRatioName = project.aspectRatio.name,
+            visualStyleName = project.visualStyle.name,
+            voiceLanguageName = project.voiceLanguage.name,
+            speechRate = project.speechRate,
+            speechPitch = project.speechPitch,
+            detectedLocaleTag = project.detectedLocaleTag,
+            exportedMp4Path = project.exportedMp4Path,
+            createdAtMs = project.createdAtMs,
+        )
+        val sceneEntities = project.scenes.mapIndexed { idx, scene ->
+            SceneEntity(
+                id = scene.id,
+                projectId = project.id,
+                sceneIndex = idx,
+                narrationText = scene.narrationText,
+                motionHeadline = scene.motionHeadline,
+                captionSubtitle = scene.captionSubtitle,
+                motionTemplateName = scene.motionTemplate.name,
+                transitionTypeName = scene.transitionType.name,
+                clipSearchQuery = scene.clipSearchQuery,
+                fallbackClipQuery = scene.fallbackClipQuery,
+                aiImagePrompt = scene.aiImagePrompt,
+                accentHex = scene.accentHex,
+                durationMs = scene.durationMs,
+                clipLocalPath = scene.clipLocalPath,
+                clipThumbnailUrl = scene.clipThumbnailUrl,
+                clipIsVideo = scene.clipIsVideo,
+                voiceoverWavPath = scene.voiceoverWavPath,
+                userPickedUri = scene.userPickedUri,
+            )
+        }
+        dao.saveProjectWithScenes(projectEntity, sceneEntities)
+    }
+
+    suspend fun updateExportedMp4Path(projectId: String, mp4Path: String?) {
+        dao.updateExportedMp4Path(projectId, mp4Path)
+    }
+
+    suspend fun deleteProject(projectId: String) {
+        dao.deleteProject(projectId)
+    }
+}
+
+private fun ProjectWithScenes.toDomain(): VideoProject {
+    return VideoProject(
+        id = project.id,
+        title = project.title,
+        script = project.script,
+        creationMode = runCatching { CreationMode.valueOf(project.creationModeName) }
+            .getOrDefault(CreationMode.SCRIPT_TO_MOTION),
+        aspectRatio = runCatching { AspectRatioOption.valueOf(project.aspectRatioName) }
+            .getOrDefault(AspectRatioOption.PORTRAIT_9_16),
+        visualStyle = runCatching { VisualStyle.valueOf(project.visualStyleName) }
+            .getOrDefault(VisualStyle.KINETIC_NEON),
+        voiceLanguage = runCatching { VoiceLanguageOption.valueOf(project.voiceLanguageName) }
+            .getOrDefault(VoiceLanguageOption.AUTO),
+        speechRate = project.speechRate,
+        speechPitch = project.speechPitch,
+        detectedLocaleTag = project.detectedLocaleTag,
+        exportedMp4Path = project.exportedMp4Path,
+        createdAtMs = project.createdAtMs,
+        scenes = scenes.sortedBy { it.sceneIndex }.map { entity ->
+            SceneItem(
+                id = entity.id,
+                sceneIndex = entity.sceneIndex,
+                narrationText = entity.narrationText,
+                motionHeadline = entity.motionHeadline,
+                captionSubtitle = entity.captionSubtitle,
+                motionTemplate = runCatching { MotionTemplate.valueOf(entity.motionTemplateName) }
+                    .getOrDefault(MotionTemplate.KINETIC_TYPOGRAPHY),
+                transitionType = runCatching { TransitionType.valueOf(entity.transitionTypeName) }
+                    .getOrDefault(TransitionType.CROSSFADE),
+                clipSearchQuery = entity.clipSearchQuery,
+                fallbackClipQuery = entity.fallbackClipQuery,
+                aiImagePrompt = entity.aiImagePrompt,
+                accentHex = entity.accentHex,
+                durationMs = entity.durationMs,
+                clipLocalPath = entity.clipLocalPath,
+                clipThumbnailUrl = entity.clipThumbnailUrl,
+                clipIsVideo = entity.clipIsVideo,
+                voiceoverWavPath = entity.voiceoverWavPath,
+                userPickedUri = entity.userPickedUri,
+            )
+        },
+    )
+}

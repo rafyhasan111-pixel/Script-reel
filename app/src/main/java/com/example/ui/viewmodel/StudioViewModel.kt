@@ -1,0 +1,796 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.ai.StoryboardGenerator
+import com.example.data.local.ProjectRepository
+import com.example.data.local.ScriptReelDatabase
+import com.example.data.media.ClipMatcherService
+import com.example.data.media.Mp4Exporter
+import com.example.data.media.VoiceoverSynthesizer
+import com.example.data.model.AspectRatioOption
+import com.example.data.model.ClipCandidate
+import com.example.data.model.CreationMode
+import com.example.data.model.MotionTemplate
+import com.example.data.model.PromptPreset
+import com.example.data.model.SceneItem
+import com.example.data.model.ScriptPreset
+import com.example.data.model.TransitionType
+import com.example.data.model.VideoDurationTarget
+import com.example.data.model.VideoProject
+import com.example.data.model.VisualStyle
+import com.example.data.model.VoiceLanguageOption
+import com.example.data.model.VoiceToneStyle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+
+private const val TAG = "StudioViewModel"
+
+sealed interface GenerationState {
+    data object Idle : GenerationState
+    data class Processing(
+        val stepIndex: Int,
+        val totalSteps: Int,
+        val label: String,
+        val progress: Float,
+    ) : GenerationState
+
+    data class Ready(val projectId: String) : GenerationState
+    data class Error(val message: String) : GenerationState
+}
+
+sealed interface ExportState {
+    data object Idle : ExportState
+    data class Exporting(val progress: Float, val status: String) : ExportState
+    data class Done(val mp4Path: String, val gallerySaved: Boolean = false) : ExportState
+    data class Error(val message: String) : ExportState
+}
+
+sealed interface ClipSearchState {
+    data object Idle : ClipSearchState
+    data object Loading : ClipSearchState
+    data class Results(val candidates: List<ClipCandidate>) : ClipSearchState
+    data class Error(val message: String) : ClipSearchState
+}
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = ProjectRepository(
+        ScriptReelDatabase.getInstance(application).dao()
+    )
+    private val storyboardGenerator = StoryboardGenerator()
+    val clipMatcherService = ClipMatcherService(application)
+    val voiceoverSynthesizer = VoiceoverSynthesizer(application)
+    private val mp4Exporter = Mp4Exporter(application, clipMatcherService)
+
+    val projects: StateFlow<List<VideoProject>> = repository.observeProjects()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // Studio Mode
+    private val _creationMode = MutableStateFlow(CreationMode.PROMPT_TO_VOICE_CLIPS)
+    val creationMode: StateFlow<CreationMode> = _creationMode.asStateFlow()
+
+    // Prompt -> Voice & Real Clips state
+    private val _promptText = MutableStateFlow("")
+    val promptText: StateFlow<String> = _promptText.asStateFlow()
+
+    private val _durationTarget = MutableStateFlow(VideoDurationTarget.REEL_30)
+    val durationTarget: StateFlow<VideoDurationTarget> = _durationTarget.asStateFlow()
+
+    private val _voiceToneStyle = MutableStateFlow(VoiceToneStyle.DOCUMENTARY)
+    val voiceToneStyle: StateFlow<VoiceToneStyle> = _voiceToneStyle.asStateFlow()
+
+    // Script -> Motion Graphics state
+    private val _scriptText = MutableStateFlow("")
+    val scriptText: StateFlow<String> = _scriptText.asStateFlow()
+
+    private val _aspectRatio = MutableStateFlow(AspectRatioOption.PORTRAIT_9_16)
+    val aspectRatio: StateFlow<AspectRatioOption> = _aspectRatio.asStateFlow()
+
+    private val _visualStyle = MutableStateFlow(VisualStyle.KINETIC_NEON)
+    val visualStyle: StateFlow<VisualStyle> = _visualStyle.asStateFlow()
+
+    private val _voiceLanguage = MutableStateFlow(VoiceLanguageOption.AUTO)
+    val voiceLanguage: StateFlow<VoiceLanguageOption> = _voiceLanguage.asStateFlow()
+
+    private val _speechRate = MutableStateFlow(1.0f)
+    val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
+
+    private val _speechPitch = MutableStateFlow(1.0f)
+    val speechPitch: StateFlow<Float> = _speechPitch.asStateFlow()
+
+    private val _useAiGeneratedVisuals = MutableStateFlow(false)
+    val useAiGeneratedVisuals: StateFlow<Boolean> = _useAiGeneratedVisuals.asStateFlow()
+
+    private val _attachedClipUris = MutableStateFlow<List<Uri>>(emptyList())
+    val attachedClipUris: StateFlow<List<Uri>> = _attachedClipUris.asStateFlow()
+
+    private val _generationState = MutableStateFlow<GenerationState>(GenerationState.Idle)
+    val generationState: StateFlow<GenerationState> = _generationState.asStateFlow()
+
+    private val _exportState = MutableStateFlow<ExportState>(ExportState.Idle)
+    val exportState: StateFlow<ExportState> = _exportState.asStateFlow()
+
+    private val _clipSearchState = MutableStateFlow<ClipSearchState>(ClipSearchState.Idle)
+    val clipSearchState: StateFlow<ClipSearchState> = _clipSearchState.asStateFlow()
+
+    private val _sceneEditMessage = MutableStateFlow<String?>(null)
+    val sceneEditMessage: StateFlow<String?> = _sceneEditMessage.asStateFlow()
+
+    private val _isSceneUpdating = MutableStateFlow(false)
+    val isSceneUpdating: StateFlow<Boolean> = _isSceneUpdating.asStateFlow()
+
+    val promptPresets: List<PromptPreset> = listOf(
+        PromptPreset(
+            label = "মহাকাশ রহস্য (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.REEL_30,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "মহাকাশের ব্ল্যাক হোল এবং নক্ষত্রের জন্ম নিয়ে একটি রোমাঞ্চকর ডকুমেন্টারি ভিডিও তৈরি করো",
+        ),
+        PromptPreset(
+            label = "Ocean Mysteries",
+            languageHint = VoiceLanguageOption.ENGLISH_US,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.REEL_30,
+            ratio = AspectRatioOption.LANDSCAPE_16_9,
+            prompt = "Explore the hidden wonders of the deep ocean, glowing sea creatures, and underwater coral reefs",
+        ),
+        PromptPreset(
+            label = "বর্ষার শহর (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.CALM,
+            duration = VideoDurationTarget.SHORT_15,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "বর্ষার বিকেলে শহরের বৃষ্টি, মেঘলা আকাশ আর শান্ত প্রকৃতির ওপর একটি আবেগপূর্ণ ভিডিও",
+        ),
+        PromptPreset(
+            label = "Future Cities",
+            languageHint = VoiceLanguageOption.ENGLISH_US,
+            tone = VoiceToneStyle.ENERGETIC,
+            duration = VideoDurationTarget.REEL_30,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "How clean solar energy, high-speed trains, and green architecture are transforming modern cities",
+        ),
+    )
+
+    val presets: List<ScriptPreset> = listOf(
+        ScriptPreset(
+            label = "বাংলা মোটিভেশন",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            style = VisualStyle.KINETIC_NEON,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            script = "সফলতা একদিনে আসে না, কিন্তু প্রতিদিন ছোট ছোট পদক্ষেপে তৈরি হয়। আজ থেকেই শুরু করুন আপনার স্বপ্নের প্রজেক্ট। নতুন কিছু শিখুন, ভুল থেকে এগিয়ে যান, আর নিজের ওপর বিশ্বাস রাখুন। সময়ই একদিন আপনার পরিশ্রমের গল্প বলবে।",
+        ),
+        ScriptPreset(
+            label = "AI Future (EN)",
+            languageHint = VoiceLanguageOption.ENGLISH_US,
+            style = VisualStyle.CYBER_WAVE,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            script = "Every great idea starts with a single sentence. Today, creators are turning raw scripts into kinetic stories in seconds. Dynamic motion graphics bring bold words to life, matched clips set the mood, and clear voiceover connects with every viewer.",
+        ),
+        ScriptPreset(
+            label = "Product Launch",
+            languageHint = VoiceLanguageOption.ENGLISH_US,
+            style = VisualStyle.EDITORIAL_LUXE,
+            ratio = AspectRatioOption.LANDSCAPE_16_9,
+            script = "Meet the next generation of creative workflow. Designed for speed, crafted with precision, and built for storytellers everywhere. Transform your thoughts into studio-ready video without a complex timeline.",
+        ),
+        ScriptPreset(
+            label = "Nature & Travel",
+            languageHint = VoiceLanguageOption.AUTO,
+            style = VisualStyle.EMERALD_PULSE,
+            ratio = AspectRatioOption.SQUARE_1_1,
+            script = "Above the misty mountains, morning light breaks across quiet valleys. Every journey teaches us to slow down, breathe deeply, and capture moments that stay forever.",
+        ),
+    )
+
+    fun setCreationMode(mode: CreationMode) {
+        _creationMode.value = mode
+        if (_generationState.value is GenerationState.Error) {
+            _generationState.value = GenerationState.Idle
+        }
+    }
+
+    fun updatePromptText(value: String) {
+        _promptText.value = value
+    }
+
+    fun setDurationTarget(target: VideoDurationTarget) {
+        _durationTarget.value = target
+    }
+
+    fun setVoiceToneStyle(tone: VoiceToneStyle) {
+        _voiceToneStyle.value = tone
+    }
+
+    fun applyPromptPreset(preset: PromptPreset) {
+        _promptText.value = preset.prompt
+        _voiceLanguage.value = preset.languageHint
+        _voiceToneStyle.value = preset.tone
+        _durationTarget.value = preset.duration
+        _aspectRatio.value = preset.ratio
+    }
+
+    fun updateScriptText(value: String) {
+        _scriptText.value = value
+    }
+
+    fun applyPreset(preset: ScriptPreset) {
+        _scriptText.value = preset.script
+        _voiceLanguage.value = preset.languageHint
+        _visualStyle.value = preset.style
+        _aspectRatio.value = preset.ratio
+    }
+
+    fun setAspectRatio(ratio: AspectRatioOption) {
+        _aspectRatio.value = ratio
+    }
+
+    fun setVisualStyle(style: VisualStyle) {
+        _visualStyle.value = style
+    }
+
+    fun setVoiceLanguage(lang: VoiceLanguageOption) {
+        _voiceLanguage.value = lang
+    }
+
+    fun setSpeechRate(rate: Float) {
+        _speechRate.value = rate
+    }
+
+    fun setSpeechPitch(pitch: Float) {
+        _speechPitch.value = pitch
+    }
+
+    fun setUseAiGeneratedVisuals(enabled: Boolean) {
+        _useAiGeneratedVisuals.value = enabled
+    }
+
+    fun addAttachedClips(uris: List<Uri>) {
+        _attachedClipUris.value = (_attachedClipUris.value + uris).distinct().take(10)
+    }
+
+    fun removeAttachedClip(uri: Uri) {
+        _attachedClipUris.value = _attachedClipUris.value.filterNot { it == uri }
+    }
+
+    fun resetGenerationState() {
+        _generationState.value = GenerationState.Idle
+    }
+
+    fun resetExportState() {
+        _exportState.value = ExportState.Idle
+    }
+
+    fun clearSceneEditMessage() {
+        _sceneEditMessage.value = null
+    }
+
+    fun observeProject(projectId: String) = repository.observeProject(projectId)
+
+    fun generateCurrentMode() {
+        when (_creationMode.value) {
+            CreationMode.SCRIPT_TO_MOTION -> generateVideoProject()
+            CreationMode.PROMPT_TO_VOICE_CLIPS -> generateFromPromptVoiceAndClips()
+        }
+    }
+
+    private fun generateFromPromptVoiceAndClips() {
+        val rawPrompt = _promptText.value.trim()
+        if (rawPrompt.length < 4) {
+            _generationState.value = GenerationState.Error("Please enter a prompt or topic idea to generate the voice & clips.")
+            return
+        }
+
+        val chosenRatio = _aspectRatio.value
+        val chosenStyle = _visualStyle.value
+        val chosenVoice = _voiceLanguage.value
+        val chosenRate = _speechRate.value
+        val chosenPitch = _speechPitch.value
+        val chosenDuration = _durationTarget.value
+        val chosenTone = _voiceToneStyle.value
+        val userClips = _attachedClipUris.value
+
+        viewModelScope.launch {
+            try {
+                // Step 1: Write voice script & visual beat plan from prompt
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 1,
+                    totalSteps = 4,
+                    label = "Writing voice narration from your prompt…",
+                    progress = 0.16f,
+                )
+
+                val plan = storyboardGenerator.generateVoiceDrivenStoryboard(
+                    topicPrompt = rawPrompt,
+                    durationTarget = chosenDuration,
+                    toneStyle = chosenTone,
+                    aspectRatio = chosenRatio,
+                    visualStyle = chosenStyle,
+                    voiceLanguage = chosenVoice,
+                )
+
+                val projectId = UUID.randomUUID().toString()
+
+                // Step 2: Synthesize the voiceover audio FIRST so clip pacing matches the real voice
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 2,
+                    totalSteps = 4,
+                    label = "Creating voiceover audio track…",
+                    progress = 0.42f,
+                )
+
+                val voicedScenes = mutableListOf<SceneItem>()
+                for (scene in plan.scenes) {
+                    val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                        projectId = projectId,
+                        sceneId = scene.id,
+                        text = scene.narrationText,
+                        localeTag = plan.detectedLocaleTag,
+                        speechRate = chosenRate,
+                        speechPitch = chosenPitch,
+                        fallbackDurationMs = scene.durationMs,
+                    )
+                    voicedScenes.add(
+                        scene.copy(
+                            voiceoverWavPath = audio.wavFile?.absolutePath,
+                            durationMs = audio.durationMs,
+                        )
+                    )
+                }
+
+                // Step 3: Fetch distinct real video clips matched to what the voice says in each segment
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 3,
+                    totalSteps = 4,
+                    label = "Finding & downloading real video clips for each voice beat…",
+                    progress = 0.74f,
+                )
+
+                val usedClipUrls = mutableSetOf<String>()
+                val finalScenes = mutableListOf<SceneItem>()
+                for ((idx, scene) in voicedScenes.withIndex()) {
+                    val pickedUri = userClips.getOrNull(idx)?.toString()
+                    if (pickedUri != null) {
+                        finalScenes.add(scene.copy(userPickedUri = pickedUri))
+                        continue
+                    }
+
+                    val candidates = clipMatcherService.searchMatchingClips(
+                        query = scene.clipSearchQuery,
+                        fallbackQuery = scene.fallbackClipQuery,
+                        excludeUrls = usedClipUrls,
+                        limit = 8,
+                    )
+                    val chosen = candidates.firstOrNull { it.mediaUrl !in usedClipUrls }
+                        ?: candidates.firstOrNull()
+
+                    if (chosen != null) {
+                        usedClipUrls.add(chosen.mediaUrl)
+                        val cachedFile = clipMatcherService.downloadClipAsset(projectId, scene.id, chosen)
+                        finalScenes.add(
+                            scene.copy(
+                                clipLocalPath = cachedFile?.absolutePath,
+                                clipThumbnailUrl = chosen.thumbnailUrl,
+                                clipIsVideo = cachedFile?.extension?.lowercase() in listOf("mp4", "webm"),
+                            )
+                        )
+                    } else {
+                        finalScenes.add(scene)
+                    }
+                }
+
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 4,
+                    totalSteps = 4,
+                    label = "Assembling voice-synced real video timeline…",
+                    progress = 0.96f,
+                )
+
+                val project = VideoProject(
+                    id = projectId,
+                    title = plan.title,
+                    script = plan.assembledScript,
+                    creationMode = CreationMode.PROMPT_TO_VOICE_CLIPS,
+                    aspectRatio = chosenRatio,
+                    visualStyle = chosenStyle,
+                    voiceLanguage = chosenVoice,
+                    speechRate = chosenRate,
+                    speechPitch = chosenPitch,
+                    detectedLocaleTag = plan.detectedLocaleTag,
+                    scenes = finalScenes,
+                )
+                repository.saveProject(project)
+                _generationState.value = GenerationState.Ready(projectId)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Prompt video generation timed out", e)
+                _generationState.value = GenerationState.Error(
+                    "AI generation timed out. Please check your connection and try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed prompt-to-voice-clips pipeline", e)
+                _generationState.value = GenerationState.Error(
+                    e.localizedMessage ?: "Failed to generate voice & clips video."
+                )
+            }
+        }
+    }
+
+    fun generateVideoProject() {
+        val rawScript = _scriptText.value.trim()
+        if (rawScript.length < 10) {
+            _generationState.value = GenerationState.Error("Please enter a script with at least a couple of sentences.")
+            return
+        }
+
+        val chosenRatio = _aspectRatio.value
+        val chosenStyle = _visualStyle.value
+        val chosenVoice = _voiceLanguage.value
+        val chosenRate = _speechRate.value
+        val chosenPitch = _speechPitch.value
+        val userClips = _attachedClipUris.value
+        val preferAiArt = _useAiGeneratedVisuals.value
+
+        viewModelScope.launch {
+            try {
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 1,
+                    totalSteps = 4,
+                    label = "AI Director is structuring scenes & motion cues…",
+                    progress = 0.15f,
+                )
+
+                val plan = storyboardGenerator.generateStoryboard(
+                    script = rawScript,
+                    aspectRatio = chosenRatio,
+                    visualStyle = chosenStyle,
+                    voiceLanguage = chosenVoice,
+                )
+
+                val projectId = UUID.randomUUID().toString()
+
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 2,
+                    totalSteps = 4,
+                    label = "Matching video clips & visual backdrops…",
+                    progress = 0.45f,
+                )
+
+                val enrichedWithClips = coroutineScope {
+                    plan.scenes.mapIndexed { idx, scene ->
+                        async {
+                            val pickedUri = userClips.getOrNull(idx)?.toString()
+                            if (pickedUri != null) {
+                                return@async scene.copy(userPickedUri = pickedUri)
+                            }
+
+                            if (preferAiArt) {
+                                val bmp = runCatching {
+                                    storyboardGenerator.generateSceneArtwork(scene.aiImagePrompt, chosenRatio)
+                                }.getOrNull()
+                                if (bmp != null) {
+                                    val saved = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, bmp)
+                                    return@async scene.copy(
+                                        clipLocalPath = saved.absolutePath,
+                                        clipIsVideo = false,
+                                    )
+                                }
+                            }
+
+                            val candidates = clipMatcherService.searchMatchingClips(
+                                query = scene.clipSearchQuery,
+                                fallbackQuery = scene.fallbackClipQuery,
+                                limit = 6,
+                            )
+                            val firstMatch = candidates.firstOrNull()
+                            if (firstMatch != null) {
+                                val cachedFile = clipMatcherService.downloadClipAsset(projectId, scene.id, firstMatch)
+                                scene.copy(
+                                    clipLocalPath = cachedFile?.absolutePath,
+                                    clipThumbnailUrl = firstMatch.thumbnailUrl,
+                                    clipIsVideo = cachedFile?.extension?.lowercase() in listOf("mp4", "webm"),
+                                )
+                            } else {
+                                scene
+                            }
+                        }
+                    }.awaitAll()
+                }
+
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 3,
+                    totalSteps = 4,
+                    label = "Synthesizing voiceover narration track…",
+                    progress = 0.78f,
+                )
+
+                val finalScenes = mutableListOf<SceneItem>()
+                for (scene in enrichedWithClips) {
+                    val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                        projectId = projectId,
+                        sceneId = scene.id,
+                        text = scene.narrationText,
+                        localeTag = plan.detectedLocaleTag,
+                        speechRate = chosenRate,
+                        speechPitch = chosenPitch,
+                        fallbackDurationMs = scene.durationMs,
+                    )
+                    finalScenes.add(
+                        scene.copy(
+                            voiceoverWavPath = audio.wavFile?.absolutePath,
+                            durationMs = audio.durationMs,
+                        )
+                    )
+                }
+
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 4,
+                    totalSteps = 4,
+                    label = "Finalizing motion-graphics studio timeline…",
+                    progress = 0.95f,
+                )
+
+                val project = VideoProject(
+                    id = projectId,
+                    title = plan.title,
+                    script = rawScript,
+                    creationMode = CreationMode.SCRIPT_TO_MOTION,
+                    aspectRatio = chosenRatio,
+                    visualStyle = chosenStyle,
+                    voiceLanguage = chosenVoice,
+                    speechRate = chosenRate,
+                    speechPitch = chosenPitch,
+                    detectedLocaleTag = plan.detectedLocaleTag,
+                    scenes = finalScenes,
+                )
+                repository.saveProject(project)
+                _generationState.value = GenerationState.Ready(projectId)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Storyboard generation timed out", e)
+                _generationState.value = GenerationState.Error(
+                    "AI generation timed out. Please check your connection and try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to build video project", e)
+                _generationState.value = GenerationState.Error(
+                    e.localizedMessage ?: "Failed to generate video project."
+                )
+            }
+        }
+    }
+
+    fun updateSceneDetails(
+        project: VideoProject,
+        sceneId: String,
+        headline: String,
+        subtitle: String,
+        narration: String,
+        motionTemplate: MotionTemplate,
+        transitionType: TransitionType,
+    ) {
+        viewModelScope.launch {
+            _isSceneUpdating.value = true
+            try {
+                val target = project.scenes.find { it.id == sceneId } ?: return@launch
+                val narrationChanged = target.narrationText != narration.trim()
+                val updatedScene = if (narrationChanged && narration.isNotBlank()) {
+                    val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                        projectId = project.id,
+                        sceneId = target.id,
+                        text = narration.trim(),
+                        localeTag = project.detectedLocaleTag,
+                        speechRate = project.speechRate,
+                        speechPitch = project.speechPitch,
+                        fallbackDurationMs = target.durationMs,
+                    )
+                    target.copy(
+                        motionHeadline = headline.trim(),
+                        captionSubtitle = subtitle.trim(),
+                        narrationText = narration.trim(),
+                        motionTemplate = motionTemplate,
+                        transitionType = transitionType,
+                        voiceoverWavPath = audio.wavFile?.absolutePath,
+                        durationMs = audio.durationMs,
+                    )
+                } else {
+                    target.copy(
+                        motionHeadline = headline.trim(),
+                        captionSubtitle = subtitle.trim(),
+                        motionTemplate = motionTemplate,
+                        transitionType = transitionType,
+                    )
+                }
+
+                val updatedProject = project.copy(
+                    scenes = project.scenes.map { if (it.id == sceneId) updatedScene else it },
+                    exportedMp4Path = null,
+                )
+                repository.saveProject(updatedProject)
+                _sceneEditMessage.value = "Scene updated & synced"
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed updating scene", e)
+                _sceneEditMessage.value = e.localizedMessage ?: "Failed to update scene"
+            } finally {
+                _isSceneUpdating.value = false
+            }
+        }
+    }
+
+    fun searchClipsForScene(query: String) {
+        viewModelScope.launch {
+            _clipSearchState.value = ClipSearchState.Loading
+            try {
+                val results = clipMatcherService.searchMatchingClips(query = query, limit = 8)
+                if (results.isEmpty()) {
+                    _clipSearchState.value = ClipSearchState.Error("No matching clips found for \"$query\".")
+                } else {
+                    _clipSearchState.value = ClipSearchState.Results(results)
+                }
+            } catch (e: Exception) {
+                _clipSearchState.value = ClipSearchState.Error(e.localizedMessage ?: "Clip search failed.")
+            }
+        }
+    }
+
+    fun applyClipCandidateToScene(
+        project: VideoProject,
+        sceneId: String,
+        candidate: ClipCandidate,
+    ) {
+        viewModelScope.launch {
+            _isSceneUpdating.value = true
+            try {
+                val file = clipMatcherService.downloadClipAsset(project.id, sceneId, candidate)
+                if (file == null) {
+                    _sceneEditMessage.value = "Could not download selected clip."
+                    return@launch
+                }
+                val updatedProject = project.copy(
+                    scenes = project.scenes.map { scene ->
+                        if (scene.id == sceneId) {
+                            scene.copy(
+                                clipLocalPath = file.absolutePath,
+                                clipThumbnailUrl = candidate.thumbnailUrl,
+                                clipIsVideo = file.extension.lowercase() in listOf("mp4", "webm"),
+                                userPickedUri = null,
+                            )
+                        } else {
+                            scene
+                        }
+                    },
+                    exportedMp4Path = null,
+                )
+                repository.saveProject(updatedProject)
+                _sceneEditMessage.value = "Applied matched clip"
+            } catch (e: Exception) {
+                _sceneEditMessage.value = e.localizedMessage ?: "Failed to apply clip"
+            } finally {
+                _isSceneUpdating.value = false
+            }
+        }
+    }
+
+    fun applyUserPickedMediaToScene(
+        project: VideoProject,
+        sceneId: String,
+        uri: Uri,
+    ) {
+        viewModelScope.launch {
+            val updatedProject = project.copy(
+                scenes = project.scenes.map { scene ->
+                    if (scene.id == sceneId) {
+                        scene.copy(userPickedUri = uri.toString())
+                    } else {
+                        scene
+                    }
+                },
+                exportedMp4Path = null,
+            )
+            repository.saveProject(updatedProject)
+            _sceneEditMessage.value = "Attached your clip to scene"
+        }
+    }
+
+    fun generateAiArtworkForScene(
+        project: VideoProject,
+        sceneId: String,
+    ) {
+        val scene = project.scenes.find { it.id == sceneId } ?: return
+        viewModelScope.launch {
+            _isSceneUpdating.value = true
+            try {
+                val bitmap = storyboardGenerator.generateSceneArtwork(
+                    prompt = scene.aiImagePrompt,
+                    aspectRatio = project.aspectRatio,
+                )
+                val file = clipMatcherService.saveBitmapToSceneClip(project.id, sceneId, bitmap)
+                val updatedProject = project.copy(
+                    scenes = project.scenes.map { item ->
+                        if (item.id == sceneId) {
+                            item.copy(
+                                clipLocalPath = file.absolutePath,
+                                clipIsVideo = false,
+                                userPickedUri = null,
+                            )
+                        } else {
+                            item
+                        }
+                    },
+                    exportedMp4Path = null,
+                )
+                repository.saveProject(updatedProject)
+                _sceneEditMessage.value = "AI scene backdrop generated"
+            } catch (e: TimeoutCancellationException) {
+                _sceneEditMessage.value = "AI image generation timed out after 60s."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI scene artwork failed", e)
+                _sceneEditMessage.value = e.localizedMessage ?: "AI scene artwork failed."
+            } finally {
+                _isSceneUpdating.value = false
+            }
+        }
+    }
+
+    fun exportMp4(project: VideoProject) {
+        viewModelScope.launch {
+            _exportState.value = ExportState.Exporting(0.02f, "Starting MP4 video encoder…")
+            try {
+                val file = mp4Exporter.exportProjectToMp4(project) { progress, status ->
+                    _exportState.value = ExportState.Exporting(progress, status)
+                }
+                repository.updateExportedMp4Path(project.id, file.absolutePath)
+                _exportState.value = ExportState.Done(file.absolutePath, gallerySaved = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "MP4 export failed", e)
+                _exportState.value = ExportState.Error(e.localizedMessage ?: "MP4 export failed.")
+            }
+        }
+    }
+
+    fun saveExportedVideoToGallery(project: VideoProject, mp4Path: String) {
+        viewModelScope.launch {
+            val uri = mp4Exporter.saveMp4ToGallery(File(mp4Path), project.title)
+            if (uri != null) {
+                _exportState.value = ExportState.Done(mp4Path, gallerySaved = true)
+                _sceneEditMessage.value = "Saved to Movies/ScriptReel in Gallery"
+            } else {
+                _sceneEditMessage.value = "Could not save video to Gallery"
+            }
+        }
+    }
+
+    fun deleteProject(projectId: String) {
+        viewModelScope.launch {
+            repository.deleteProject(projectId)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceoverSynthesizer.release()
+    }
+}

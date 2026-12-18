@@ -1,0 +1,968 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.media.MediaPlayer
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.media.MotionGraphicsRenderer
+import com.example.data.model.MotionTemplate
+import com.example.data.model.SceneItem
+import com.example.data.model.TransitionType
+import com.example.data.model.VideoProject
+import com.example.ui.viewmodel.ClipSearchState
+import com.example.ui.viewmodel.ExportState
+import com.example.ui.viewmodel.StudioViewModel
+import kotlinx.coroutines.delay
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VideoPreviewScreen(
+    projectId: String,
+    viewModel: StudioViewModel,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+
+    val project by viewModel.observeProject(projectId).collectAsStateWithLifecycle(initialValue = null)
+    val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val clipSearchState by viewModel.clipSearchState.collectAsStateWithLifecycle()
+    val sceneEditMessage by viewModel.sceneEditMessage.collectAsStateWithLifecycle()
+    val isSceneUpdating by viewModel.isSceneUpdating.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    LaunchedEffect(sceneEditMessage) {
+        sceneEditMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSceneEditMessage()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.resetExportState()
+        }
+    }
+
+    val currentProject = project
+    if (currentProject == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    // Load cached clip frames per scene
+    val sceneFramesMap = remember { mutableStateMapOf<String, List<Bitmap>>() }
+    LaunchedEffect(currentProject.scenes) {
+        currentProject.scenes.forEach { scene ->
+            val frames = viewModel.clipMatcherService.loadFramesForScene(
+                localPath = scene.clipLocalPath,
+                userPickedUri = scene.userPickedUri,
+                frameCount = 16,
+            )
+            sceneFramesMap[scene.id] = frames
+        }
+    }
+
+    // Playback timing & voiceover audio sync
+    val scenes = currentProject.scenes
+    val totalDurationMs = remember(scenes) { scenes.sumOf { it.durationMs }.coerceAtLeast(1000L) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var playheadMs by remember { mutableLongStateOf(0L) }
+    var lastSpokenSceneId by remember { mutableStateOf<String?>(null) }
+
+    val mediaPlayer = remember { MediaPlayer() }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { mediaPlayer.stop() }
+            runCatching { mediaPlayer.release() }
+            viewModel.voiceoverSynthesizer.stopLiveSpeech()
+        }
+    }
+
+    // Determine active scene from playheadMs
+    var activeSceneIdx by remember { mutableIntStateOf(0) }
+    var activeSceneStartMs by remember { mutableLongStateOf(0L) }
+    run {
+        var acc = 0L
+        var foundIdx = 0
+        var foundStart = 0L
+        for (i in scenes.indices) {
+            if (playheadMs >= acc) {
+                foundIdx = i
+                foundStart = acc
+            }
+            acc += scenes[i].durationMs
+        }
+        activeSceneIdx = foundIdx
+        activeSceneStartMs = foundStart
+    }
+    val activeScene = scenes.getOrNull(activeSceneIdx)
+
+    // Synchronize voiceover playback when scene changes while playing
+    LaunchedEffect(isPlaying, activeScene?.id) {
+        if (!isPlaying || activeScene == null) {
+            runCatching { if (mediaPlayer.isPlaying) mediaPlayer.pause() }
+            viewModel.voiceoverSynthesizer.stopLiveSpeech()
+            if (!isPlaying) lastSpokenSceneId = null
+            return@LaunchedEffect
+        }
+        if (lastSpokenSceneId != activeScene.id) {
+            lastSpokenSceneId = activeScene.id
+            val wavPath = activeScene.voiceoverWavPath
+            if (!wavPath.isNullOrBlank() && File(wavPath).exists()) {
+                runCatching {
+                    mediaPlayer.reset()
+                    mediaPlayer.setDataSource(wavPath)
+                    mediaPlayer.prepare()
+                    mediaPlayer.start()
+                }.onFailure {
+                    viewModel.voiceoverSynthesizer.speakLive(
+                        text = activeScene.narrationText,
+                        localeTag = currentProject.detectedLocaleTag,
+                        speechRate = currentProject.speechRate,
+                        speechPitch = currentProject.speechPitch,
+                    )
+                }
+            } else {
+                viewModel.voiceoverSynthesizer.speakLive(
+                    text = activeScene.narrationText,
+                    localeTag = currentProject.detectedLocaleTag,
+                    speechRate = currentProject.speechRate,
+                    speechPitch = currentProject.speechPitch,
+                )
+            }
+        }
+    }
+
+    // 30fps playback clock
+    LaunchedEffect(isPlaying, totalDurationMs) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastTick = System.currentTimeMillis()
+        while (isPlaying) {
+            delay(33L)
+            val now = System.currentTimeMillis()
+            val delta = (now - lastTick).coerceIn(0L, 120L)
+            lastTick = now
+            val next = playheadMs + delta
+            if (next >= totalDurationMs) {
+                playheadMs = 0L
+                lastSpokenSceneId = null
+            } else {
+                playheadMs = next
+            }
+        }
+    }
+
+    var editingScene by remember { mutableStateOf<SceneItem?>(null) }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = currentProject.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${currentProject.aspectRatio.tag} • ${currentProject.visualStyle.label} • ${scenes.size} scenes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("preview_back_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Live Motion Graphics Canvas Player
+                val ratioFloat = currentProject.aspectRatio.width.toFloat() / currentProject.aspectRatio.height.toFloat()
+                val maxPreviewHeight = if (ratioFloat < 1f) 420.dp else 260.dp
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .height(maxPreviewHeight)
+                            .aspectRatio(ratioFloat)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable { isPlaying = !isPlaying }
+                            .testTag("video_preview_canvas"),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (activeScene != null) {
+                                val sceneElapsed = (playheadMs - activeSceneStartMs).coerceAtLeast(0L)
+                                val sceneProgress = (sceneElapsed.toFloat() / activeScene.durationMs.coerceAtLeast(1L))
+                                    .coerceIn(0f, 1f)
+                                val globalProgress = (playheadMs.toFloat() / totalDurationMs.toFloat())
+                                    .coerceIn(0f, 1f)
+                                val frames = sceneFramesMap[activeScene.id].orEmpty()
+
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawIntoCanvas { canvas ->
+                                        MotionGraphicsRenderer.drawSceneFrame(
+                                            canvas = canvas.nativeCanvas,
+                                            width = size.width.toInt(),
+                                            height = size.height.toInt(),
+                                            scene = activeScene,
+                                            visualStyle = currentProject.visualStyle,
+                                            frames = frames,
+                                            sceneProgress = sceneProgress,
+                                            globalProgress = globalProgress,
+                                            sceneNumber = activeSceneIdx,
+                                            totalScenes = scenes.size,
+                                            isRealClipsFocus = currentProject.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Playback Transport Bar
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IconButton(
+                                onClick = { isPlaying = !isPlaying },
+                                modifier = Modifier.testTag("play_pause_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause preview" else "Play preview",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+
+                            Slider(
+                                value = playheadMs.toFloat(),
+                                onValueChange = { newMs ->
+                                    playheadMs = newMs.toLong()
+                                    lastSpokenSceneId = null
+                                },
+                                valueRange = 0f..totalDurationMs.toFloat(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("timeline_scrubber"),
+                            )
+
+                            Text(
+                                text = "${formatTimeMs(playheadMs)} / ${formatTimeMs(totalDurationMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+
+                // Export / Share MP4 Actions
+                ExportSectionCard(
+                    project = currentProject,
+                    exportState = exportState,
+                    onExportMp4 = { viewModel.exportMp4(currentProject) },
+                    onSaveGallery = { mp4Path -> viewModel.saveExportedVideoToGallery(currentProject, mp4Path) },
+                    onShareMp4 = { mp4Path ->
+                        val file = File(mp4Path)
+                        if (file.exists()) {
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file,
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "video/mp4"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share ScriptReel Video"))
+                        }
+                    },
+                )
+
+                // Scene Storyboard Cards (Tap any scene to jump or edit!)
+                Text(
+                    text = "Storyboard Scenes (Tap to jump, Edit to customize clip/motion)",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+
+                scenes.forEachIndexed { idx, scene ->
+                    val isCurrent = idx == activeSceneIdx
+                    val sceneStartMs = scenes.take(idx).sumOf { it.durationMs }
+                    SceneTimelineCard(
+                        scene = scene,
+                        index = idx,
+                        isActive = isCurrent,
+                        onJump = {
+                            playheadMs = sceneStartMs
+                            lastSpokenSceneId = null
+                            isPlaying = true
+                        },
+                        onEdit = {
+                            isPlaying = false
+                            editingScene = scene
+                            viewModel.searchClipsForScene(scene.clipSearchQuery)
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+
+    // Scene Editor Modal Sheet
+    val targetScene = editingScene?.let { sel ->
+        currentProject.scenes.find { it.id == sel.id } ?: sel
+    }
+    if (targetScene != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { editingScene = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            SceneEditorSheetContent(
+                project = currentProject,
+                scene = targetScene,
+                clipSearchState = clipSearchState,
+                isUpdating = isSceneUpdating,
+                onSaveDetails = { headline, sub, narration, template, transition ->
+                    viewModel.updateSceneDetails(
+                        project = currentProject,
+                        sceneId = targetScene.id,
+                        headline = headline,
+                        subtitle = sub,
+                        narration = narration,
+                        motionTemplate = template,
+                        transitionType = transition,
+                    )
+                },
+                onSearchClips = { query -> viewModel.searchClipsForScene(query) },
+                onSelectClipCandidate = { candidate ->
+                    viewModel.applyClipCandidateToScene(currentProject, targetScene.id, candidate)
+                },
+                onPickUserMedia = { uri ->
+                    viewModel.applyUserPickedMediaToScene(currentProject, targetScene.id, uri)
+                },
+                onGenerateAiArt = {
+                    viewModel.generateAiArtworkForScene(currentProject, targetScene.id)
+                },
+                onClose = { editingScene = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExportSectionCard(
+    project: VideoProject,
+    exportState: ExportState,
+    onExportMp4: () -> Unit,
+    onSaveGallery: (String) -> Unit,
+    onShareMp4: (String) -> Unit,
+) {
+    val existingMp4 = project.exportedMp4Path?.takeIf { File(it).exists() }
+    val activeMp4 = (exportState as? ExportState.Done)?.mp4Path ?: existingMp4
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (exportState) {
+                is ExportState.Exporting -> {
+                    Text(
+                        text = exportState.status,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                    LinearProgressIndicator(
+                        progress = { exportState.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
+                    )
+                }
+
+                is ExportState.Error -> {
+                    Text(
+                        text = exportState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Button(
+                        onClick = onExportMp4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("retry_export_mp4_button"),
+                    ) {
+                        Text("Retry MP4 Export")
+                    }
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onExportMp4,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_mp4_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VideoFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (activeMp4 == null) stringResource(R.string.export_mp4_cta) else "Re-Render MP4")
+                        }
+
+                        if (activeMp4 != null) {
+                            OutlinedButton(
+                                onClick = { onSaveGallery(activeMp4) },
+                                modifier = Modifier.testTag("save_gallery_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = "Save MP4 to Gallery",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onShareMp4(activeMp4) },
+                                modifier = Modifier.testTag("share_video_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = "Share MP4 video",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SceneTimelineCard(
+    scene: SceneItem,
+    index: Int,
+    isActive: Boolean,
+    onJump: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    val thumbModel: Any? = scene.userPickedUri
+        ?: scene.clipLocalPath?.takeIf { !it.endsWith(".mp4", true) && !it.endsWith(".webm", true) }?.let { File(it) }
+        ?: scene.clipThumbnailUrl
+
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActive) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            width = if (isActive) 1.5.dp else 1.dp,
+            color = if (isActive) Color(scene.accentHex) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onJump)
+            .testTag("scene_card_$index"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 58.dp, height = 74.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(Color(scene.accentHex).copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumbModel != null) {
+                    AsyncImage(
+                        model = thumbModel,
+                        contentDescription = "Scene ${index + 1} visual",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Movie,
+                        contentDescription = null,
+                        tint = Color(scene.accentHex),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = Color(scene.accentHex).copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(6.dp),
+                    ) {
+                        Text(
+                            text = "S${index + 1} • ${scene.motionTemplate.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(scene.accentHex),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = "${String.format("%.1f", scene.durationMs / 1000f)}s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Text(
+                    text = scene.motionHeadline,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = scene.narrationText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.testTag("edit_scene_button_$index"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Edit scene ${index + 1}",
+                    tint = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SceneEditorSheetContent(
+    project: VideoProject,
+    scene: SceneItem,
+    clipSearchState: ClipSearchState,
+    isUpdating: Boolean,
+    onSaveDetails: (String, String, String, MotionTemplate, TransitionType) -> Unit,
+    onSearchClips: (String) -> Unit,
+    onSelectClipCandidate: (com.example.data.model.ClipCandidate) -> Unit,
+    onPickUserMedia: (android.net.Uri) -> Unit,
+    onGenerateAiArt: () -> Unit,
+    onClose: () -> Unit,
+) {
+    var headline by remember(scene.id) { mutableStateOf(scene.motionHeadline) }
+    var subtitle by remember(scene.id) { mutableStateOf(scene.captionSubtitle) }
+    var narration by remember(scene.id) { mutableStateOf(scene.narrationText) }
+    var motionTemplate by remember(scene.id) { mutableStateOf(scene.motionTemplate) }
+    var transitionType by remember(scene.id) { mutableStateOf(scene.transitionType) }
+    var clipQuery by remember(scene.id) { mutableStateOf(scene.clipSearchQuery) }
+
+    val singleMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickUserMedia(uri)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Edit Scene ${scene.sceneIndex + 1}",
+                style = MaterialTheme.typography.headlineMedium,
+            )
+            if (isUpdating) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+            }
+        }
+
+        OutlinedTextField(
+            value = headline,
+            onValueChange = { headline = it },
+            label = { Text("Kinetic Headline") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit_headline_field"),
+        )
+
+        OutlinedTextField(
+            value = subtitle,
+            onValueChange = { subtitle = it },
+            label = { Text("Caption Overlay") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit_subtitle_field"),
+        )
+
+        OutlinedTextField(
+            value = narration,
+            onValueChange = { narration = it },
+            label = { Text("Voiceover Narration Line") },
+            minLines = 2,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit_narration_field"),
+        )
+
+        Text("Motion Graphic Layout", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MotionTemplate.entries.forEach { tpl ->
+                FilterChip(
+                    selected = tpl == motionTemplate,
+                    onClick = { motionTemplate = tpl },
+                    label = { Text(tpl.label) },
+                )
+            }
+        }
+
+        Text("Transition", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TransitionType.entries.forEach { tr ->
+                FilterChip(
+                    selected = tr == transitionType,
+                    onClick = { transitionType = tr },
+                    label = { Text(tr.label) },
+                )
+            }
+        }
+
+        Button(
+            onClick = {
+                onSaveDetails(headline, subtitle, narration, motionTemplate, transitionType)
+                onClose()
+            },
+            enabled = !isUpdating,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("save_scene_details_button"),
+        ) {
+            Text("Save Motion & Voiceover")
+        }
+
+        // Visual Clip Replacement Section
+        Text("Swap Video Clip / Backdrop", style = MaterialTheme.typography.titleMedium)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    singleMediaPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    )
+                },
+                enabled = !isUpdating,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("pick_scene_media_button"),
+            ) {
+                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("My Clip")
+            }
+
+            OutlinedButton(
+                onClick = onGenerateAiArt,
+                enabled = !isUpdating,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("generate_scene_ai_art_button"),
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("AI Art")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = clipQuery,
+                onValueChange = { clipQuery = it },
+                label = { Text("Find Similar Clip (English)") },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("clip_search_query_field"),
+            )
+            IconButton(
+                onClick = { onSearchClips(clipQuery) },
+                modifier = Modifier.testTag("search_clips_button"),
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = "Search similar clips")
+            }
+        }
+
+        when (clipSearchState) {
+            is ClipSearchState.Loading -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(26.dp))
+                }
+            }
+
+            is ClipSearchState.Error -> {
+                Text(
+                    text = clipSearchState.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            is ClipSearchState.Results -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    clipSearchState.candidates.forEachIndexed { idx, candidate ->
+                        Card(
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .size(width = 112.dp, height = 84.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(enabled = !isUpdating) {
+                                    onSelectClipCandidate(candidate)
+                                }
+                                .testTag("clip_candidate_$idx"),
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                AsyncImage(
+                                    model = candidate.thumbnailUrl,
+                                    contentDescription = candidate.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Surface(
+                                    color = Color(0xAA000000),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(4.dp),
+                                ) {
+                                    Text(
+                                        text = if (candidate.isVideo) "CLIP" else "IMG",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ClipSearchState.Idle -> Unit
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+    }
+}
+
+private fun formatTimeMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "%d:%02d".format(min, sec)
+}
