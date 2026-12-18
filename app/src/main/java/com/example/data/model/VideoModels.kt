@@ -12,9 +12,12 @@ enum class VideoDurationTarget(
     val targetSeconds: Int,
     val sceneCountRange: String,
 ) {
-    SHORT_15("~15s Short", 15, "4 to 5"),
-    REEL_30("~30s Reel", 30, "5 to 7"),
-    STORY_45("~45s Story", 45, "7 to 9"),
+    SHORT_15("15s", 15, "3 to 4"),
+    REEL_30("30s", 30, "5 to 6"),
+    MINUTE_1("1m", 60, "8 to 10"),
+    MINUTES_2("2m", 120, "12 to 15"),
+    MINUTES_3("3m", 180, "15 to 20"),
+    MINUTES_5("5m", 300, "20 to 25"),
 }
 
 enum class VoiceToneStyle(

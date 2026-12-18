@@ -24,6 +24,7 @@ import com.example.data.model.VideoProject
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoiceToneStyle
+import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -88,8 +89,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _promptText = MutableStateFlow("")
     val promptText: StateFlow<String> = _promptText.asStateFlow()
 
-    private val _durationTarget = MutableStateFlow(VideoDurationTarget.REEL_30)
-    val durationTarget: StateFlow<VideoDurationTarget> = _durationTarget.asStateFlow()
+    private val _targetDurationSeconds = MutableStateFlow(60)
+    val targetDurationSeconds: StateFlow<Int> = _targetDurationSeconds.asStateFlow()
 
     private val _voiceToneStyle = MutableStateFlow(VoiceToneStyle.DOCUMENTARY)
     val voiceToneStyle: StateFlow<VoiceToneStyle> = _voiceToneStyle.asStateFlow()
@@ -139,7 +140,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             label = "মহাকাশ রহস্য (BN)",
             languageHint = VoiceLanguageOption.BENGALI_BD,
             tone = VoiceToneStyle.DOCUMENTARY,
-            duration = VideoDurationTarget.REEL_30,
+            duration = VideoDurationTarget.MINUTE_1,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             prompt = "মহাকাশের ব্ল্যাক হোল এবং নক্ষত্রের জন্ম নিয়ে একটি রোমাঞ্চকর ডকুমেন্টারি ভিডিও তৈরি করো",
         ),
@@ -147,7 +148,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             label = "Ocean Mysteries",
             languageHint = VoiceLanguageOption.ENGLISH_US,
             tone = VoiceToneStyle.DOCUMENTARY,
-            duration = VideoDurationTarget.REEL_30,
+            duration = VideoDurationTarget.MINUTES_2,
             ratio = AspectRatioOption.LANDSCAPE_16_9,
             prompt = "Explore the hidden wonders of the deep ocean, glowing sea creatures, and underwater coral reefs",
         ),
@@ -155,7 +156,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             label = "বর্ষার শহর (BN)",
             languageHint = VoiceLanguageOption.BENGALI_BD,
             tone = VoiceToneStyle.CALM,
-            duration = VideoDurationTarget.SHORT_15,
+            duration = VideoDurationTarget.REEL_30,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             prompt = "বর্ষার বিকেলে শহরের বৃষ্টি, মেঘলা আকাশ আর শান্ত প্রকৃতির ওপর একটি আবেগপূর্ণ ভিডিও",
         ),
@@ -163,7 +164,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             label = "Future Cities",
             languageHint = VoiceLanguageOption.ENGLISH_US,
             tone = VoiceToneStyle.ENERGETIC,
-            duration = VideoDurationTarget.REEL_30,
+            duration = VideoDurationTarget.MINUTE_1,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             prompt = "How clean solar energy, high-speed trains, and green architecture are transforming modern cities",
         ),
@@ -212,7 +213,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setDurationTarget(target: VideoDurationTarget) {
-        _durationTarget.value = target
+        _targetDurationSeconds.value = target.targetSeconds
+    }
+
+    fun setCustomDurationSeconds(seconds: Int) {
+        _targetDurationSeconds.value = seconds.coerceIn(15, 300)
     }
 
     fun setVoiceToneStyle(tone: VoiceToneStyle) {
@@ -223,7 +228,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _promptText.value = preset.prompt
         _voiceLanguage.value = preset.languageHint
         _voiceToneStyle.value = preset.tone
-        _durationTarget.value = preset.duration
+        _targetDurationSeconds.value = preset.duration.targetSeconds
         _aspectRatio.value = preset.ratio
     }
 
@@ -263,7 +268,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addAttachedClips(uris: List<Uri>) {
-        _attachedClipUris.value = (_attachedClipUris.value + uris).distinct().take(10)
+        _attachedClipUris.value = (_attachedClipUris.value + uris).distinct().take(12)
     }
 
     fun removeAttachedClip(uri: Uri) {
@@ -284,6 +289,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun observeProject(projectId: String) = repository.observeProject(projectId)
 
+    private fun verifyFirebaseReady(): String? {
+        val ctx = getApplication<Application>()
+        if (FirebaseApp.getApps(ctx).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(ctx) }
+        }
+        return if (FirebaseApp.getApps(ctx).isEmpty()) {
+            "Firebase is not configured in this APK build (app/google-services.json was missing when compiled). " +
+                "Please ensure app/google-services.json is present in your repository before building the APK."
+        } else {
+            null
+        }
+    }
+
     fun generateCurrentMode() {
         when (_creationMode.value) {
             CreationMode.SCRIPT_TO_MOTION -> generateVideoProject()
@@ -298,28 +316,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        verifyFirebaseReady()?.let { configError ->
+            _generationState.value = GenerationState.Error(configError)
+            return
+        }
+
         val chosenRatio = _aspectRatio.value
         val chosenStyle = _visualStyle.value
         val chosenVoice = _voiceLanguage.value
         val chosenRate = _speechRate.value
         val chosenPitch = _speechPitch.value
-        val chosenDuration = _durationTarget.value
+        val targetSeconds = _targetDurationSeconds.value
         val chosenTone = _voiceToneStyle.value
         val userClips = _attachedClipUris.value
 
         viewModelScope.launch {
             try {
-                // Step 1: Write voice script & visual beat plan from prompt
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 1,
                     totalSteps = 4,
-                    label = "Writing voice narration from your prompt…",
+                    label = "Writing ~${targetSeconds}s voice narration from your prompt…",
                     progress = 0.16f,
                 )
 
                 val plan = storyboardGenerator.generateVoiceDrivenStoryboard(
                     topicPrompt = rawPrompt,
-                    durationTarget = chosenDuration,
+                    targetSeconds = targetSeconds,
                     toneStyle = chosenTone,
                     aspectRatio = chosenRatio,
                     visualStyle = chosenStyle,
@@ -328,16 +350,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
                 val projectId = UUID.randomUUID().toString()
 
-                // Step 2: Synthesize the voiceover audio FIRST so clip pacing matches the real voice
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 2,
                     totalSteps = 4,
-                    label = "Creating voiceover audio track…",
+                    label = "Creating voiceover audio (${plan.scenes.size} segments)…",
                     progress = 0.42f,
                 )
 
                 val voicedScenes = mutableListOf<SceneItem>()
-                for (scene in plan.scenes) {
+                for ((idx, scene) in plan.scenes.withIndex()) {
+                    val pct = 0.25f + 0.30f * ((idx + 1).toFloat() / plan.scenes.size)
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 2,
+                        totalSteps = 4,
+                        label = "Synthesizing voice segment ${idx + 1} of ${plan.scenes.size}…",
+                        progress = pct,
+                    )
                     val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
                         projectId = projectId,
                         sceneId = scene.id,
@@ -355,17 +383,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
 
-                // Step 3: Fetch distinct real video clips matched to what the voice says in each segment
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 3,
                     totalSteps = 4,
                     label = "Finding & downloading real video clips for each voice beat…",
-                    progress = 0.74f,
+                    progress = 0.72f,
                 )
 
                 val usedClipUrls = mutableSetOf<String>()
                 val finalScenes = mutableListOf<SceneItem>()
                 for ((idx, scene) in voicedScenes.withIndex()) {
+                    val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 3,
+                        totalSteps = 4,
+                        label = "Matching real clip ${idx + 1} of ${voicedScenes.size}…",
+                        progress = pct,
+                    )
                     val pickedUri = userClips.getOrNull(idx)?.toString()
                     if (pickedUri != null) {
                         finalScenes.add(scene.copy(userPickedUri = pickedUri))
@@ -438,6 +472,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val rawScript = _scriptText.value.trim()
         if (rawScript.length < 10) {
             _generationState.value = GenerationState.Error("Please enter a script with at least a couple of sentences.")
+            return
+        }
+
+        verifyFirebaseReady()?.let { configError ->
+            _generationState.value = GenerationState.Error(configError)
             return
         }
 

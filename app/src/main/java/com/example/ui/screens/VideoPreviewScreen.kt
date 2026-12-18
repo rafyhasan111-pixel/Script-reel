@@ -146,16 +146,28 @@ fun VideoPreviewScreen(
         return
     }
 
-    // Load cached clip frames per scene
+    // Load cached clip frames windowed around active scene to keep RAM low on long videos
     val sceneFramesMap = remember { mutableStateMapOf<String, List<Bitmap>>() }
-    LaunchedEffect(currentProject.scenes) {
-        currentProject.scenes.forEach { scene ->
-            val frames = viewModel.clipMatcherService.loadFramesForScene(
-                localPath = scene.clipLocalPath,
-                userPickedUri = scene.userPickedUri,
-                frameCount = 16,
-            )
-            sceneFramesMap[scene.id] = frames
+    var activeSceneIdx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(currentProject.scenes, activeSceneIdx) {
+        val scenesList = currentProject.scenes
+        val windowIndices = (maxOf(0, activeSceneIdx - 1)..minOf(scenesList.lastIndex, activeSceneIdx + 1)).toSet()
+        val keepIds = windowIndices.map { scenesList[it].id }.toSet()
+        sceneFramesMap.keys.toList().forEach { id ->
+            if (id !in keepIds) {
+                sceneFramesMap.remove(id)
+            }
+        }
+        windowIndices.forEach { idx ->
+            val scene = scenesList[idx]
+            if (!sceneFramesMap.containsKey(scene.id)) {
+                val frames = viewModel.clipMatcherService.loadFramesForScene(
+                    localPath = scene.clipLocalPath,
+                    userPickedUri = scene.userPickedUri,
+                    frameCount = 12,
+                )
+                sceneFramesMap[scene.id] = frames
+            }
         }
     }
 
@@ -176,9 +188,7 @@ fun VideoPreviewScreen(
     }
 
     // Determine active scene from playheadMs
-    var activeSceneIdx by remember { mutableIntStateOf(0) }
-    var activeSceneStartMs by remember { mutableLongStateOf(0L) }
-    run {
+    val (computedSceneIdx, activeSceneStartMs) = remember(playheadMs, scenes) {
         var acc = 0L
         var foundIdx = 0
         var foundStart = 0L
@@ -189,10 +199,12 @@ fun VideoPreviewScreen(
             }
             acc += scenes[i].durationMs
         }
-        activeSceneIdx = foundIdx
-        activeSceneStartMs = foundStart
+        foundIdx to foundStart
     }
-    val activeScene = scenes.getOrNull(activeSceneIdx)
+    LaunchedEffect(computedSceneIdx) {
+        activeSceneIdx = computedSceneIdx
+    }
+    val activeScene = scenes.getOrNull(computedSceneIdx)
 
     // Synchronize voiceover playback when scene changes while playing
     LaunchedEffect(isPlaying, activeScene?.id) {
@@ -340,7 +352,7 @@ fun VideoPreviewScreen(
                                             frames = frames,
                                             sceneProgress = sceneProgress,
                                             globalProgress = globalProgress,
-                                            sceneNumber = activeSceneIdx,
+                                            sceneNumber = computedSceneIdx,
                                             totalScenes = scenes.size,
                                             isRealClipsFocus = currentProject.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS,
                                         )
@@ -425,7 +437,7 @@ fun VideoPreviewScreen(
                 )
 
                 scenes.forEachIndexed { idx, scene ->
-                    val isCurrent = idx == activeSceneIdx
+                    val isCurrent = idx == computedSceneIdx
                     val sceneStartMs = scenes.take(idx).sumOf { it.durationMs }
                     SceneTimelineCard(
                         scene = scene,

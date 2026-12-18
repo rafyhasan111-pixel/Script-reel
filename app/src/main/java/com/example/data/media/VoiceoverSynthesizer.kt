@@ -96,7 +96,7 @@ class VoiceoverSynthesizer(private val context: Context) {
         val wavFile = File(outDir, "$sceneId.wav")
         if (wavFile.exists()) wavFile.delete()
 
-        val synthesized = withTimeoutOrNull(18_000L) {
+        val synthesized = withTimeoutOrNull(25_000L) {
             suspendCancellableCoroutine<Boolean> { cont ->
                 val utteranceId = "utt_${UUID.randomUUID()}"
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -181,7 +181,7 @@ class VoiceoverSynthesizer(private val context: Context) {
     private fun estimateSpeechDurationMs(text: String, rate: Float, fallbackMs: Long): Long {
         val words = text.split(Regex("\\s+")).count { it.isNotBlank() }.coerceAtLeast(3)
         val ms = ((words * 420f) / rate.coerceIn(0.6f, 1.8f)).toLong()
-        return maxOf(ms, fallbackMs).coerceIn(3200L, 12000L)
+        return maxOf(ms, fallbackMs).coerceIn(3200L, 35000L)
     }
 
     companion object {

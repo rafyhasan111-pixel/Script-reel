@@ -6,7 +6,6 @@ import com.example.data.model.AspectRatioOption
 import com.example.data.model.MotionTemplate
 import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
-import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoiceToneStyle
@@ -68,11 +67,11 @@ class StoryboardGenerator {
                 description = "BCP-47 locale tag of the script narration, such as en-US, bn-BD, or hi-IN"
             ),
             "scenes" to Schema.array(
-                description = "Sequential scenes covering the entire voiceover narration",
+                description = "Sequential scenes covering the full requested duration and narration",
                 items = Schema.obj(
                     properties = mapOf(
                         "narrationText" to Schema.string(
-                            description = "Spoken voiceover line for this scene in the target language"
+                            description = "Spoken voiceover line or paragraph for this scene in the target language"
                         ),
                         "motionHeadline" to Schema.string(
                             description = "Bold 2 to 5 word headline shown on screen"
@@ -101,7 +100,7 @@ class StoryboardGenerator {
                             description = "Vivid hex color such as #FF6B4A or #22D3EE matching the scene mood"
                         ),
                         "estimatedDurationMs" to Schema.integer(
-                            description = "Estimated spoken duration in milliseconds between 3200 and 9000"
+                            description = "Estimated spoken duration in milliseconds between 3200 and 22000"
                         ),
                     ),
                 ),
@@ -122,7 +121,8 @@ class StoryboardGenerator {
         text(
             "You are an expert voiceover writer, film editor, and motion graphics director. " +
                 "Always output clean English visual search queries (clipSearchQuery & fallbackClipQuery) suitable for real stock video footage lookup, " +
-                "even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or another language."
+                "even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or another language. " +
+                "When asked for longer videos (60 seconds to 5 minutes), write rich, complete multi-sentence narration segments so total spoken duration genuinely matches the requested length."
         )
     }
 
@@ -184,8 +184,10 @@ class StoryboardGenerator {
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
+        val wordCount = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        val targetSceneCount = (wordCount / 18).coerceIn(4, 24)
         val prompt = buildString {
-            appendLine("Create a 4-to-7 scene motion-graphics video storyboard from this exact user script:")
+            appendLine("Create a $targetSceneCount-scene motion-graphics video storyboard covering EVERY part of this user script:")
             appendLine("---")
             appendLine(script.trim())
             appendLine("---")
@@ -194,7 +196,7 @@ class StoryboardGenerator {
             if (voiceLanguage != VoiceLanguageOption.AUTO) {
                 appendLine("Preferred narration locale: ${voiceLanguage.localeTag}")
             }
-            appendLine("Preserve the user's script wording and language in narrationText.")
+            appendLine("Preserve all of the user's script text and language across the scenes' narrationText without truncating.")
             appendLine("Ensure clipSearchQuery and fallbackClipQuery use clean English visual keywords for real stock footage lookup.")
         }
 
@@ -210,25 +212,35 @@ class StoryboardGenerator {
 
     suspend fun generateVoiceDrivenStoryboard(
         topicPrompt: String,
-        durationTarget: VideoDurationTarget,
+        targetSeconds: Int,
         toneStyle: VoiceToneStyle,
         aspectRatio: AspectRatioOption,
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
+        val safeSeconds = targetSeconds.coerceIn(15, 300)
+        val sceneCount = when {
+            safeSeconds <= 20 -> "3 to 4"
+            safeSeconds <= 45 -> "5 to 7"
+            safeSeconds <= 75 -> "8 to 10"
+            safeSeconds <= 135 -> "12 to 15"
+            safeSeconds <= 200 -> "15 to 19"
+            else -> "18 to 24"
+        }
+        val approxTotalWords = (safeSeconds * 2.3f).toInt()
         val prompt = buildString {
-            appendLine("The user gave a short video topic/prompt:")
+            appendLine("The user gave a video topic/prompt:")
             appendLine("\"${topicPrompt.trim()}\"")
             appendLine()
             appendLine("Task:")
-            appendLine("1. Write an engaging, natural spoken voiceover narration (~${durationTarget.targetSeconds} seconds total) in a ${toneStyle.instruction} style.")
+            appendLine("1. Write an engaging, natural spoken voiceover narration lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
             if (voiceLanguage != VoiceLanguageOption.AUTO) {
                 appendLine("   Write narrationText, motionHeadline, and captionSubtitle in language locale ${voiceLanguage.localeTag}.")
             } else {
                 appendLine("   Match the language of the user's topic prompt (e.g., if Bengali/Banglish request for Bengali, write natural Bengali; if English, write English).")
             }
-            appendLine("2. Split the voiceover into ${durationTarget.sceneCountRange} sequential spoken beats (scenes).")
-            appendLine("3. For EACH voice beat, pick distinct, concrete English stock-video search keywords (clipSearchQuery + broader fallbackClipQuery) so each voice line shows a different real-world video clip matching what the voice is saying.")
+            appendLine("2. Split the voiceover into $sceneCount sequential spoken beats (scenes). For longer videos, give each scene 1 to 3 rich spoken sentences (~8-15 seconds per scene) so total audio reaches ~$safeSeconds seconds.")
+            appendLine("3. For EACH voice beat, pick distinct, concrete English stock-video search keywords (clipSearchQuery + broader fallbackClipQuery) so each beat shows a different real-world video clip matching what the voice is saying.")
             appendLine("4. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${visualStyle.label}.")
             appendLine("5. Prefer CINEMATIC_CAPTION or LOWER_THIRD_SPLIT motion templates so the real video clips remain clearly visible behind the voice-synced captions.")
         }
@@ -293,7 +305,7 @@ class StoryboardGenerator {
                 }.getOrDefault(TransitionType.entries[i % TransitionType.entries.size])
 
                 val accentHex = parseHexColor(obj.optString("accentHex"), visualStyle.primaryHex)
-                val estimatedMs = obj.optLong("estimatedDurationMs", 5000L).coerceIn(3000L, 12000L)
+                val estimatedMs = obj.optLong("estimatedDurationMs", 5500L).coerceIn(3000L, 25000L)
 
                 add(
                     SceneItem(

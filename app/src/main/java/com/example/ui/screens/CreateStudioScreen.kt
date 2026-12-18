@@ -92,7 +92,7 @@ fun CreateStudioScreen(
 ) {
     val creationMode by viewModel.creationMode.collectAsStateWithLifecycle()
     val promptText by viewModel.promptText.collectAsStateWithLifecycle()
-    val durationTarget by viewModel.durationTarget.collectAsStateWithLifecycle()
+    val targetDurationSeconds by viewModel.targetDurationSeconds.collectAsStateWithLifecycle()
     val voiceToneStyle by viewModel.voiceToneStyle.collectAsStateWithLifecycle()
 
     val scriptText by viewModel.scriptText.collectAsStateWithLifecycle()
@@ -351,26 +351,73 @@ fun CreateStudioScreen(
                                     .testTag("prompt_input_field"),
                             )
 
-                            SectionLabel(
-                                icon = Icons.Outlined.Timer,
-                                title = "Target Duration",
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SectionLabel(
+                                    icon = Icons.Outlined.Timer,
+                                    title = "Target Duration",
+                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        text = formatDurationSeconds(targetDurationSeconds),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 VideoDurationTarget.entries.forEach { target ->
                                     FilterChip(
-                                        selected = target == durationTarget,
+                                        selected = target.targetSeconds == targetDurationSeconds,
                                         onClick = { viewModel.setDurationTarget(target) },
                                         label = { Text(target.label) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                         ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("duration_chip_${target.name}"),
+                                        modifier = Modifier.testTag("duration_chip_${target.name}"),
+                                    )
+                                }
+                            }
+                            Column {
+                                Slider(
+                                    value = targetDurationSeconds.toFloat(),
+                                    onValueChange = { viewModel.setCustomDurationSeconds(it.toInt()) },
+                                    valueRange = 15f..300f,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("duration_slider"),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "15s",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "Custom length up to 5 min",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "5m",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -986,5 +1033,16 @@ private fun InputChipBadge(
                 )
             }
         }
+    }
+}
+
+private fun formatDurationSeconds(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
+    return when {
+        mins == 0 -> "${secs}s"
+        secs == 0 -> "${mins}m 00s"
+        else -> "${mins}m %02ds".format(secs)
     }
 }

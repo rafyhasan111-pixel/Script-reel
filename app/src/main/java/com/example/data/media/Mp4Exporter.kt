@@ -40,14 +40,7 @@ class Mp4Exporter(
         val scenes = project.scenes
         require(scenes.isNotEmpty()) { "Project has no scenes to export." }
 
-        onProgress(0.05f, "Loading scene clips & frames…")
-        val sceneFrames = scenes.map { scene ->
-            clipMatcherService.loadFramesForScene(
-                localPath = scene.clipLocalPath,
-                userPickedUri = scene.userPickedUri,
-                frameCount = 16,
-            )
-        }
+        onProgress(0.05f, "Preparing timeline & voiceover audio…")
         val isRealClipsFocus = project.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS
 
         val width = project.aspectRatio.width
@@ -84,6 +77,9 @@ class Mp4Exporter(
         videoEncoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val inputSurface = videoEncoder.createInputSurface()
         videoEncoder.start()
+
+        var loadedSceneIdx = -1
+        var activeFrames: List<Bitmap> = emptyList()
 
         try {
             val bufferInfo = MediaCodec.BufferInfo()
@@ -141,6 +137,18 @@ class Mp4Exporter(
                     }
                 }
                 val scene = scenes[activeSceneIdx]
+                if (loadedSceneIdx != activeSceneIdx) {
+                    activeFrames.forEach { bmp ->
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                    activeFrames = clipMatcherService.loadFramesForScene(
+                        localPath = scene.clipLocalPath,
+                        userPickedUri = scene.userPickedUri,
+                        frameCount = 16,
+                    )
+                    loadedSceneIdx = activeSceneIdx
+                }
+
                 val sceneElapsed = (timeMs - sceneStartTimes[activeSceneIdx]).coerceAtLeast(0L)
                 val sceneProgress = (sceneElapsed.toFloat() / scene.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
                 val globalProgress = (timeMs.toFloat() / totalDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
@@ -153,7 +161,7 @@ class Mp4Exporter(
                         height = height,
                         scene = scene,
                         visualStyle = project.visualStyle,
-                        frames = sceneFrames[activeSceneIdx],
+                        frames = activeFrames,
                         sceneProgress = sceneProgress,
                         globalProgress = globalProgress,
                         sceneNumber = activeSceneIdx,
@@ -190,7 +198,7 @@ class Mp4Exporter(
                 runCatching { muxer.stop() }
             }
             runCatching { muxer.release() }
-            sceneFrames.flatten().forEach { bmp ->
+            activeFrames.forEach { bmp ->
                 if (!bmp.isRecycled) bmp.recycle()
             }
         }
