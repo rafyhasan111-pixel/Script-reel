@@ -82,6 +82,26 @@ jobs:
           fi
           echo "Temporary debug keystore is ready."
 
+      - name: Restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -s app/google-services.json ]; then
+            echo "Using existing app/google-services.json from repository."
+          elif [ -n "${GOOGLE_SERVICES_JSON}" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          else
+            echo "::error::app/google-services.json is missing and GOOGLE_SERVICES_JSON secret is empty."
+            exit 1
+          fi
+          python3 -c 'import json; json.load(open("app/google-services.json", encoding="utf-8"))' || {
+            echo "::error::app/google-services.json is not valid JSON. Check the GOOGLE_SERVICES_JSON secret."
+            exit 1
+          }
+          echo "Verified app/google-services.json is valid JSON."
+
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace --no-daemon
 
