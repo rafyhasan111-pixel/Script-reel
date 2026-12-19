@@ -24,6 +24,7 @@ import com.example.data.model.VideoProject
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoiceToneStyle
+import com.example.firebase.readDebugAppCheckToken
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -51,7 +52,10 @@ sealed interface GenerationState {
     ) : GenerationState
 
     data class Ready(val projectId: String) : GenerationState
-    data class Error(val message: String) : GenerationState
+    data class Error(
+        val message: String,
+        val debugToken: String? = null,
+    ) : GenerationState
 }
 
 sealed interface ExportState {
@@ -302,6 +306,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun buildGenerationError(e: Exception, fallback: String): GenerationState.Error {
+        val rawMsg = e.localizedMessage ?: fallback
+        val isAppCheckError = rawMsg.contains("App Check", ignoreCase = true) ||
+            rawMsg.contains("token is invalid", ignoreCase = true)
+        if (isAppCheckError) {
+            val token = readDebugAppCheckToken(getApplication())
+            if (!token.isNullOrBlank()) {
+                return GenerationState.Error(
+                    message = "This debug APK's App Check token is not registered in Firebase Console yet. " +
+                        "Tap Copy Token below, then add it under Firebase Console → App Check → Apps → ScriptReel → Manage debug tokens.",
+                    debugToken = token,
+                )
+            }
+        }
+        return GenerationState.Error(rawMsg)
+    }
+
     fun generateCurrentMode() {
         when (_creationMode.value) {
             CreationMode.SCRIPT_TO_MOTION -> generateVideoProject()
@@ -461,9 +482,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed prompt-to-voice-clips pipeline", e)
-                _generationState.value = GenerationState.Error(
-                    e.localizedMessage ?: "Failed to generate voice & clips video."
-                )
+                _generationState.value = buildGenerationError(e, "Failed to generate voice & clips video.")
             }
         }
     }
@@ -611,9 +630,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to build video project", e)
-                _generationState.value = GenerationState.Error(
-                    e.localizedMessage ?: "Failed to generate video project."
-                )
+                _generationState.value = buildGenerationError(e, "Failed to generate video project.")
             }
         }
     }
