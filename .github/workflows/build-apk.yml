@@ -96,10 +96,24 @@ jobs:
           target = pathlib.Path("app/google-services.json")
           target_pkg = "com.aistudio.scriptreel.vqmzpt"
 
-          if target.exists() and target.stat().st_size > 0:
-              raw = target.read_text(encoding="utf-8-sig")
-              source = "repository file app/google-services.json"
-          else:
+          candidates = [
+              pathlib.Path("app/google-services.json"),
+              pathlib.Path("app/google-services(1).json"),
+              pathlib.Path(".github/workflows/google-services.json"),
+              pathlib.Path(".github/workflows/google-services(1).json"),
+              pathlib.Path("google-services.json"),
+              pathlib.Path("google-services(1).json"),
+          ]
+
+          raw = ""
+          source = ""
+          for cand in candidates:
+              if cand.exists() and cand.stat().st_size > 0:
+                  raw = cand.read_text(encoding="utf-8-sig")
+                  source = f"repository file {cand.as_posix()}"
+                  break
+
+          if not raw:
               raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
               source = "GOOGLE_SERVICES_JSON secret"
 
