@@ -18,15 +18,27 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "ClipMatcherService"
+private const val MAX_VIDEO_BYTES = 22L * 1024L * 1024L
+private const val MAX_IMAGE_BYTES = 5L * 1024L * 1024L
+
+private val STOPWORDS = setOf(
+    "the", "and", "for", "with", "from", "into", "over", "under", "about",
+    "that", "this", "these", "those", "your", "their", "our", "very", "more",
+    "most", "some", "many", "such", "when", "where", "what", "which", "while",
+    "how", "why", "who", "are", "was", "were", "been", "being", "have", "has",
+    "had", "will", "would", "could", "should", "can", "may", "might", "also",
+    "just", "only", "like", "near", "showing", "video", "clip", "footage",
+    "scene", "stock", "shot", "view", "hd", "4k", "real", "cinematic",
+)
 
 class ClipMatcherService(private val context: Context) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
-                .header("User-Agent", "ScriptReelAndroid/1.0 (https://scriptreel.app)")
+                .header("User-Agent", "ScriptReelAndroid/1.1 (https://scriptreel.app)")
                 .build()
             chain.proceed(request)
         }
@@ -36,38 +48,72 @@ class ClipMatcherService(private val context: Context) {
         query: String,
         fallbackQuery: String = "",
         excludeUrls: Set<String> = emptySet(),
-        limit: Int = 8,
+        limit: Int = 10,
     ): List<ClipCandidate> = withContext(Dispatchers.IO) {
-        val sanitized = query.trim().ifBlank { "nature motion" }
+        val primaryTokens = extractKeywords(query)
+        val fallbackTokens = extractKeywords(fallbackQuery)
+
+        val videoQueries = buildList {
+            if (primaryTokens.isNotEmpty()) {
+                add(primaryTokens.take(3).joinToString(" "))
+            }
+            if (primaryTokens.size >= 2) {
+                add(primaryTokens.take(2).joinToString(" "))
+            }
+            if (fallbackTokens.isNotEmpty()) {
+                add(fallbackTokens.take(2).joinToString(" "))
+            }
+            val strongestPrimary = primaryTokens.maxByOrNull { it.length }
+            if (!strongestPrimary.isNullOrBlank()) {
+                add(strongestPrimary)
+            }
+            val firstFallback = fallbackTokens.firstOrNull()
+            if (!firstFallback.isNullOrBlank()) {
+                add(firstFallback)
+            }
+        }.map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase() }
+
+        val finalVideoQueries = videoQueries.ifEmpty { listOf("nature", "city") }
         val results = mutableListOf<ClipCandidate>()
 
-        // 1. Primary video search on Wikimedia Commons (prefers small transcoded MP4/WebM streams)
-        results += queryWikimedia(
-            search = "filetype:video $sanitized",
-            limit = limit,
-            preferVideo = true,
-        )
-
-        // 2. Broader fallback video search if needed
-        if (results.count { it.mediaUrl !in excludeUrls } < 2 && fallbackQuery.isNotBlank()) {
+        // Multi-tier video search cascade on Wikimedia Commons
+        for (q in finalVideoQueries) {
+            val freshVideoCount = results.count { it.isVideo && it.mediaUrl !in excludeUrls }
+            if (freshVideoCount >= 3) break
             results += queryWikimedia(
-                search = "filetype:video ${fallbackQuery.trim()}",
+                search = "filetype:video $q",
                 limit = limit,
                 preferVideo = true,
             )
         }
 
-        // 3. Secondary image fallback only if no real video clips were found
-        if (results.none { it.isVideo && it.mediaUrl !in excludeUrls }) {
-            results += queryWikimedia(
-                search = sanitized,
-                limit = limit,
-                preferVideo = false,
-            )
-            if (results.isEmpty() && fallbackQuery.isNotBlank()) {
+        // Photo fallback cascade only if real video clips are scarce
+        val hasFreshVideo = results.any { it.isVideo && it.mediaUrl !in excludeUrls }
+        if (!hasFreshVideo) {
+            for (q in finalVideoQueries) {
+                val freshCount = results.count { it.mediaUrl !in excludeUrls }
+                if (freshCount >= 4) break
                 results += queryWikimedia(
-                    search = fallbackQuery.trim(),
+                    search = q,
                     limit = limit,
+                    preferVideo = false,
+                )
+            }
+        }
+
+        // Ultimate safety net if everything returned empty
+        if (results.isEmpty()) {
+            results += queryWikimedia(
+                search = "filetype:video nature",
+                limit = 6,
+                preferVideo = true,
+            )
+            if (results.isEmpty()) {
+                results += queryWikimedia(
+                    search = "landscape sky",
+                    limit = 6,
                     preferVideo = false,
                 )
             }
@@ -75,12 +121,24 @@ class ClipMatcherService(private val context: Context) {
 
         results
             .distinctBy { it.mediaUrl }
-            .sortedByDescending { it.isVideo }
+            .sortedWith(
+                compareByDescending<ClipCandidate> { it.isVideo }
+                    .thenByDescending { it.mediaUrl.contains(".mp4", ignoreCase = true) }
+            )
             .let { list ->
                 val fresh = list.filter { it.mediaUrl !in excludeUrls }
                 fresh.ifEmpty { list }
             }
             .take(limit)
+    }
+
+    private fun extractKeywords(raw: String): List<String> {
+        return raw.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .map { it.trim() }
+            .filter { it.length >= 3 && it !in STOPWORDS }
+            .distinct()
     }
 
     private fun queryWikimedia(
@@ -121,15 +179,22 @@ class ClipMatcherService(private val context: Context) {
                     val thumbUrl = imageInfo?.optString("thumburl").orEmpty()
                         .ifBlank { info.optString("thumburl", rawUrl) }
 
-                    // Pick compact MP4/WebM derivative stream (360p-720p) when available
+                    // Pick compact MP4/WebM derivative stream (360p-720p); skip .ogv
                     val derivativeUrl = extractBestVideoDerivativeUrl(videoInfo ?: imageInfo)
 
-                    val isVideo = mime.startsWith("video/") || !derivativeUrl.isNullOrBlank()
+                    val rawIsOgv = rawUrl.endsWith(".ogv", true) ||
+                        rawUrl.endsWith(".ogg", true) ||
+                        mime.contains("ogg", true)
+
+                    val isVideo = !derivativeUrl.isNullOrBlank() || (mime.startsWith("video/") && !rawIsOgv)
                     val isImage = mime == "image/jpeg" || mime == "image/png" || mime == "image/webp"
 
                     if (preferVideo && isVideo) {
                         val chosenVideoUrl = derivativeUrl ?: rawUrl
-                        if (chosenVideoUrl.isNotBlank()) {
+                        if (chosenVideoUrl.isNotBlank() &&
+                            !chosenVideoUrl.endsWith(".ogv", true) &&
+                            !chosenVideoUrl.endsWith(".ogg", true)
+                        ) {
                             results.add(
                                 ClipCandidate(
                                     title = title,
@@ -168,19 +233,20 @@ class ClipMatcherService(private val context: Context) {
             val type = d.optString("type", "")
             val width = d.optInt("width", 0)
             if (src.isBlank()) continue
-            val isPlayableVideo = type.contains("mp4", true) ||
-                type.contains("webm", true) ||
-                src.endsWith(".mp4", true) ||
-                src.endsWith(".webm", true)
-            if (!isPlayableVideo) continue
+            if (src.endsWith(".ogv", true) || src.endsWith(".ogg", true) || type.contains("ogg", true)) {
+                continue
+            }
+            val isMp4 = type.contains("mp4", true) || src.endsWith(".mp4", true)
+            val isWebm = type.contains("webm", true) || src.endsWith(".webm", true)
+            if (!isMp4 && !isWebm) continue
 
-            // Prefer 480p-720p MP4/WebM transcodes so download stays fast and crisp
-            val mp4Bonus = if (type.contains("mp4", true) || src.endsWith(".mp4", true)) 50 else 0
+            // Strongly prefer MP4 (reliable hardware decoding on all Android phones) at 360p-720p
+            val mp4Bonus = if (isMp4) 80 else 0
             val sizeScore = when (width) {
-                in 400..720 -> 100
-                in 240..399 -> 70
-                in 721..1080 -> 60
-                else -> 20
+                in 360..720 -> 100
+                in 240..359 -> 70
+                in 721..1080 -> 55
+                else -> 25
             }
             val score = mp4Bonus + sizeScore
             if (score > bestScore) {
@@ -208,19 +274,56 @@ class ClipMatcherService(private val context: Context) {
         val downloadedPrimary = downloadUrlToFile(
             url = candidate.mediaUrl,
             target = targetFile,
-            maxBytes = if (candidate.isVideo) 14L * 1024L * 1024L else 4L * 1024L * 1024L,
+            maxBytes = if (candidate.isVideo) MAX_VIDEO_BYTES else MAX_IMAGE_BYTES,
         )
-        if (downloadedPrimary) {
+        if (downloadedPrimary && hasPlayableMediaFrames(targetFile)) {
             return@withContext targetFile
+        } else if (targetFile.exists()) {
+            targetFile.delete()
         }
 
         if (candidate.thumbnailUrl.isNotBlank() && candidate.thumbnailUrl != candidate.mediaUrl) {
             val thumbFile = File(dir, "${sceneId}_thumb.jpg")
-            if (downloadUrlToFile(candidate.thumbnailUrl, thumbFile, 3L * 1024L * 1024L)) {
+            if (downloadUrlToFile(candidate.thumbnailUrl, thumbFile, MAX_IMAGE_BYTES) &&
+                hasPlayableMediaFrames(thumbFile)
+            ) {
                 return@withContext thumbFile
+            } else if (thumbFile.exists()) {
+                thumbFile.delete()
             }
         }
         null
+    }
+
+    suspend fun hasPlayableMediaFrames(file: File): Boolean = withContext(Dispatchers.IO) {
+        if (!file.exists() || file.length() < 1024L) return@withContext false
+        val name = file.name.lowercase()
+        if (name.endsWith(".mp4") || name.endsWith(".webm")) {
+            val retriever = MediaMetadataRetriever()
+            return@withContext try {
+                retriever.setDataSource(file.absolutePath)
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                if (durationMs <= 0L) return@withContext false
+                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val valid = frame != null
+                frame?.recycle()
+                valid
+            } catch (e: Exception) {
+                Log.w(TAG, "Video validation failed for ${file.name}", e)
+                false
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+        return@withContext try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            options.outWidth > 16 && options.outHeight > 16
+        } catch (_: Exception) {
+            false
+        }
     }
 
     suspend fun saveBitmapToSceneClip(

@@ -92,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.media.MotionGraphicsRenderer
+import com.example.data.model.CustomVoiceMode
 import com.example.data.model.MotionTemplate
 import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
@@ -206,14 +207,39 @@ fun VideoPreviewScreen(
     }
     val activeScene = scenes.getOrNull(computedSceneIdx)
 
-    // Synchronize voiceover playback when scene changes while playing
-    LaunchedEffect(isPlaying, activeScene?.id) {
+    val isDirectNarration = currentProject.customVoiceMode == CustomVoiceMode.DIRECT_NARRATION &&
+        !currentProject.customVoiceAudioPath.isNullOrBlank() &&
+        File(currentProject.customVoiceAudioPath).exists()
+    var directPlayerPreparedPath by remember { mutableStateOf<String?>(null) }
+
+    // Synchronize voiceover playback when scene changes or direct full narration is active
+    LaunchedEffect(isPlaying, activeScene?.id, isDirectNarration, currentProject.customVoiceAudioPath) {
         if (!isPlaying || activeScene == null) {
             runCatching { if (mediaPlayer.isPlaying) mediaPlayer.pause() }
             viewModel.voiceoverSynthesizer.stopLiveSpeech()
             if (!isPlaying) lastSpokenSceneId = null
             return@LaunchedEffect
         }
+
+        if (isDirectNarration) {
+            val path = currentProject.customVoiceAudioPath!!
+            runCatching {
+                if (directPlayerPreparedPath != path) {
+                    mediaPlayer.reset()
+                    mediaPlayer.setDataSource(path)
+                    mediaPlayer.prepare()
+                    directPlayerPreparedPath = path
+                }
+                val targetMs = playheadMs.toInt().coerceIn(0, (mediaPlayer.duration - 100).coerceAtLeast(0))
+                if (kotlin.math.abs(mediaPlayer.currentPosition - targetMs) > 600 || !mediaPlayer.isPlaying) {
+                    mediaPlayer.seekTo(targetMs)
+                    mediaPlayer.start()
+                }
+            }
+            return@LaunchedEffect
+        }
+
+        directPlayerPreparedPath = null
         if (lastSpokenSceneId != activeScene.id) {
             lastSpokenSceneId = activeScene.id
             val wavPath = activeScene.voiceoverWavPath
@@ -229,6 +255,7 @@ fun VideoPreviewScreen(
                         localeTag = currentProject.detectedLocaleTag,
                         speechRate = currentProject.speechRate,
                         speechPitch = currentProject.speechPitch,
+                        persona = currentProject.voicePersona,
                     )
                 }
             } else {
@@ -237,13 +264,14 @@ fun VideoPreviewScreen(
                     localeTag = currentProject.detectedLocaleTag,
                     speechRate = currentProject.speechRate,
                     speechPitch = currentProject.speechPitch,
+                    persona = currentProject.voicePersona,
                 )
             }
         }
     }
 
     // 30fps playback clock
-    LaunchedEffect(isPlaying, totalDurationMs) {
+    LaunchedEffect(isPlaying, totalDurationMs, isDirectNarration) {
         if (!isPlaying) return@LaunchedEffect
         var lastTick = System.currentTimeMillis()
         while (isPlaying) {
@@ -255,6 +283,12 @@ fun VideoPreviewScreen(
             if (next >= totalDurationMs) {
                 playheadMs = 0L
                 lastSpokenSceneId = null
+                if (isDirectNarration) {
+                    runCatching {
+                        mediaPlayer.seekTo(0)
+                        mediaPlayer.start()
+                    }
+                }
             } else {
                 playheadMs = next
             }
@@ -275,8 +309,9 @@ fun VideoPreviewScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val voiceLabel = if (isDirectNarration) "Custom Voice" else currentProject.voicePersona.displayName
                         Text(
-                            text = "${currentProject.aspectRatio.tag} • ${currentProject.visualStyle.label} • ${scenes.size} scenes",
+                            text = "${currentProject.aspectRatio.tag} • $voiceLabel • ${scenes.size} scenes",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -390,6 +425,11 @@ fun VideoPreviewScreen(
                                 onValueChange = { newMs ->
                                     playheadMs = newMs.toLong()
                                     lastSpokenSceneId = null
+                                    if (isDirectNarration && directPlayerPreparedPath != null) {
+                                        runCatching {
+                                            mediaPlayer.seekTo(newMs.toInt().coerceIn(0, (mediaPlayer.duration - 100).coerceAtLeast(0)))
+                                        }
+                                    }
                                 },
                                 valueRange = 0f..totalDurationMs.toFloat(),
                                 modifier = Modifier
@@ -446,6 +486,11 @@ fun VideoPreviewScreen(
                         onJump = {
                             playheadMs = sceneStartMs
                             lastSpokenSceneId = null
+                            if (isDirectNarration && directPlayerPreparedPath != null) {
+                                runCatching {
+                                    mediaPlayer.seekTo(sceneStartMs.toInt().coerceIn(0, (mediaPlayer.duration - 100).coerceAtLeast(0)))
+                                }
+                            }
                             isPlaying = true
                         },
                         onEdit = {

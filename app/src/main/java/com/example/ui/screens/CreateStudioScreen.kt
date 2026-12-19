@@ -105,8 +105,15 @@ fun CreateStudioScreen(
     val aspectRatio by viewModel.aspectRatio.collectAsStateWithLifecycle()
     val visualStyle by viewModel.visualStyle.collectAsStateWithLifecycle()
     val voiceLanguage by viewModel.voiceLanguage.collectAsStateWithLifecycle()
+    val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
     val speechRate by viewModel.speechRate.collectAsStateWithLifecycle()
     val speechPitch by viewModel.speechPitch.collectAsStateWithLifecycle()
+    val savedCustomVoices by viewModel.savedCustomVoices.collectAsStateWithLifecycle()
+    val activeCustomVoice by viewModel.activeCustomVoice.collectAsStateWithLifecycle()
+    val customVoiceMode by viewModel.customVoiceMode.collectAsStateWithLifecycle()
+    val isAnalyzingVoice by viewModel.isAnalyzingVoice.collectAsStateWithLifecycle()
+    val previewingVoiceId by viewModel.previewingVoiceId.collectAsStateWithLifecycle()
+    val voiceFeedbackMessage by viewModel.voiceFeedbackMessage.collectAsStateWithLifecycle()
     val useAiVisuals by viewModel.useAiGeneratedVisuals.collectAsStateWithLifecycle()
     val attachedClips by viewModel.attachedClipUris.collectAsStateWithLifecycle()
     val generationState by viewModel.generationState.collectAsStateWithLifecycle()
@@ -737,81 +744,31 @@ fun CreateStudioScreen(
                     }
                 }
 
-                // Voiceover Studio Settings
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SectionLabel(
-                            icon = Icons.Outlined.RecordVoiceOver,
-                            title = "Voiceover Narration",
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            VoiceLanguageOption.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = lang == voiceLanguage,
-                                    onClick = { viewModel.setVoiceLanguage(lang) },
-                                    label = { Text(lang.label) },
-                                    modifier = Modifier.testTag("voice_lang_${lang.name}"),
-                                )
-                            }
-                        }
-
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("Speaking Pace", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    text = "${String.format("%.2f", speechRate)}x",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                )
-                            }
-                            Slider(
-                                value = speechRate,
-                                onValueChange = viewModel::setSpeechRate,
-                                valueRange = 0.75f..1.45f,
-                                modifier = Modifier.testTag("speech_rate_slider"),
-                            )
-                        }
-
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("Voice Tone Pitch", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    text = when {
-                                        speechPitch < 0.92f -> "Deep"
-                                        speechPitch > 1.08f -> "Bright"
-                                        else -> "Natural"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                )
-                            }
-                            Slider(
-                                value = speechPitch,
-                                onValueChange = viewModel::setSpeechPitch,
-                                valueRange = 0.80f..1.25f,
-                                modifier = Modifier.testTag("speech_pitch_slider"),
-                            )
-                        }
-                    }
-                }
+                // Voiceover & Custom Voice Studio (12 AI Voices + Upload/Record Custom Voice)
+                VoiceStudioSection(
+                    voiceLanguage = voiceLanguage,
+                    selectedPersona = selectedVoicePersona,
+                    speechRate = speechRate,
+                    speechPitch = speechPitch,
+                    savedCustomVoices = savedCustomVoices,
+                    activeCustomVoice = activeCustomVoice,
+                    customVoiceMode = customVoiceMode,
+                    isAnalyzingVoice = isAnalyzingVoice,
+                    previewingVoiceId = previewingVoiceId,
+                    voiceFeedbackMessage = voiceFeedbackMessage,
+                    onSelectLanguage = viewModel::setVoiceLanguage,
+                    onSelectPersona = viewModel::selectVoicePersona,
+                    onPreviewPersona = viewModel::previewVoice,
+                    onSpeechRateChange = viewModel::setSpeechRate,
+                    onSpeechPitchChange = viewModel::setSpeechPitch,
+                    onSelectCustomVoiceMode = viewModel::setCustomVoiceMode,
+                    onImportCustomVoiceUri = viewModel::importCustomVoiceUri,
+                    onRecordedCustomVoiceFile = viewModel::addRecordedCustomVoice,
+                    onSelectCustomVoice = viewModel::selectCustomVoice,
+                    onPreviewCustomVoice = viewModel::previewCustomVoice,
+                    onDeleteCustomVoice = viewModel::deleteCustomVoice,
+                    onDismissVoiceFeedback = viewModel::clearVoiceFeedback,
+                )
 
                 // Error Banner if generation failed
                 if (generationState is GenerationState.Error) {

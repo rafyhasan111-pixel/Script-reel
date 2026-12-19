@@ -212,12 +212,28 @@ class Mp4Exporter(
         val totalSamples = ((totalDurationMs * sampleRate) / 1000L).toInt()
         val output = ShortArray(totalSamples)
 
+        // If user chose full direct narration recording/upload, decode that continuous track directly
+        val directPath = project.customVoiceAudioPath
+        if (project.customVoiceMode == com.example.data.model.CustomVoiceMode.DIRECT_NARRATION &&
+            !directPath.isNullOrBlank()
+        ) {
+            val directFile = File(directPath)
+            if (directFile.exists()) {
+                val decoded = VoiceoverSynthesizer.decodeAudioToMonoPcm16(directFile, sampleRate)
+                val copyLen = minOf(decoded.size, output.size)
+                if (copyLen > 0) {
+                    System.arraycopy(decoded, 0, output, 0, copyLen)
+                    return output
+                }
+            }
+        }
+
         var cursorSamples = 0
         for (scene in project.scenes) {
             val sceneSampleCount = ((scene.durationMs * sampleRate) / 1000L).toInt()
             val wavFile = scene.voiceoverWavPath?.let { File(it) }
             if (wavFile != null && wavFile.exists()) {
-                val decoded = readAndResampleWavToMono16(wavFile, sampleRate)
+                val decoded = VoiceoverSynthesizer.readAndResampleWavToMono16(wavFile, sampleRate)
                 val copyLen = minOf(decoded.size, sceneSampleCount, output.size - cursorSamples)
                 if (copyLen > 0) {
                     System.arraycopy(decoded, 0, output, cursorSamples, copyLen)
@@ -227,49 +243,6 @@ class Mp4Exporter(
             if (cursorSamples >= output.size) break
         }
         return output
-    }
-
-    private fun readAndResampleWavToMono16(file: File, targetSampleRate: Int): ShortArray {
-        val fmt = VoiceoverSynthesizer.parseWavHeader(file) ?: return ShortArray(0)
-        val payloadSize = (file.length() - fmt.dataOffset).toInt().coerceAtLeast(0)
-        if (payloadSize <= 0) return ShortArray(0)
-
-        val rawBytes = ByteArray(minOf(payloadSize, fmt.dataSize.takeIf { it > 0 } ?: payloadSize))
-        FileInputStream(file).use { fis ->
-            fis.skip(fmt.dataOffset.toLong())
-            var readTotal = 0
-            while (readTotal < rawBytes.size) {
-                val r = fis.read(rawBytes, readTotal, rawBytes.size - readTotal)
-                if (r <= 0) break
-                readTotal += r
-            }
-        }
-
-        val bytesPerSample = (fmt.bitsPerSample / 8).coerceAtLeast(1)
-        val frameCount = rawBytes.size / (bytesPerSample * fmt.channels)
-        if (frameCount <= 0) return ShortArray(0)
-
-        val monoSrc = ShortArray(frameCount)
-        val bb = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until frameCount) {
-            val byteIdx = i * fmt.channels * bytesPerSample
-            monoSrc[i] = if (bytesPerSample >= 2 && byteIdx + 1 < rawBytes.size) {
-                bb.getShort(byteIdx)
-            } else {
-                ((rawBytes[byteIdx].toInt() and 0xFF) - 128).shl(8).toShort()
-            }
-        }
-
-        if (fmt.sampleRate == targetSampleRate) return monoSrc
-
-        val outCount = ((frameCount.toLong() * targetSampleRate) / fmt.sampleRate).toInt().coerceAtLeast(1)
-        val resampled = ShortArray(outCount)
-        val ratio = fmt.sampleRate.toFloat() / targetSampleRate.toFloat()
-        for (i in 0 until outCount) {
-            val srcIdx = (i * ratio).toInt().coerceIn(0, frameCount - 1)
-            resampled[i] = monoSrc[srcIdx]
-        }
-        return resampled
     }
 
     private fun encodePcmToAac(pcmSamples: ShortArray, sampleRate: Int): EncodedAudioTrack? {

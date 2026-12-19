@@ -8,6 +8,7 @@ import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
+import com.example.data.model.VoicePersona
 import com.example.data.model.VoiceToneStyle
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -16,6 +17,7 @@ import com.google.firebase.ai.type.AspectRatio
 import com.google.firebase.ai.type.ImageConfig
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.ImageSize
+import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
@@ -35,6 +37,7 @@ import org.json.JSONObject
 private const val TAG = "StoryboardGenerator"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val VOICE_ANALYSIS_TIMEOUT_MS = 30_000L
 private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -56,6 +59,14 @@ data class StoryboardPlan(
     val detectedLocaleTag: String,
     val assembledScript: String,
     val scenes: List<SceneItem>,
+)
+
+data class CustomVoiceAnalysis(
+    val matchedPersona: VoicePersona,
+    val speechRate: Float,
+    val speechPitch: Float,
+    val styleSummary: String,
+    val stylePromptHint: String,
 )
 
 class StoryboardGenerator {
@@ -88,10 +99,10 @@ class StoryboardGenerator {
                             description = "Visual transition into this scene"
                         ),
                         "clipSearchQuery" to Schema.string(
-                            description = "2 to 3 concrete English keywords to find matching real stock video footage (always English, e.g., 'rocket launch space' or 'rainy city street')"
+                            description = "Short 1 to 2 concrete, widely filmed English nouns for Wikimedia Commons real stock video search (NO poetic phrases or adjectives; e.g., 'ocean waves', 'city night', 'mountain sunrise', 'rain street', 'galaxy stars', 'forest river')"
                         ),
                         "fallbackClipQuery" to Schema.string(
-                            description = "1 to 2 broader English keywords for fallback real stock video lookup (e.g., 'space' or 'rain')"
+                            description = "1 single broad concrete English noun for fallback real video search (e.g., 'ocean', 'city', 'mountain', 'rain', 'space', 'forest')"
                         ),
                         "aiImagePrompt" to Schema.string(
                             description = "Detailed cinematic scene visual prompt in English for backdrop generation"
@@ -108,6 +119,27 @@ class StoryboardGenerator {
         ),
     )
 
+    private val voiceAnalysisSchema = Schema.obj(
+        properties = mapOf(
+            "matchedPersona" to Schema.enumeration(
+                values = VoicePersona.entries.map { it.name },
+                description = "Closest matching prebuilt studio voice persona for the uploaded speaker sample"
+            ),
+            "speechRate" to Schema.double(
+                description = "Estimated natural speaking pace multiplier between 0.80 and 1.35"
+            ),
+            "speechPitch" to Schema.double(
+                description = "Estimated relative voice pitch multiplier between 0.82 and 1.20 (lower for deeper voices, higher for brighter voices)"
+            ),
+            "styleSummary" to Schema.string(
+                description = "Concise 4 to 8 word description of the speaker's vocal profile (e.g., 'Deep, calm, measured male narrator')"
+            ),
+            "stylePromptHint" to Schema.string(
+                description = "Short TTS delivery direction capturing pace, warmth, energy, and clarity (e.g., 'calm, warm, measured pace with deep resonance and clear diction')"
+            ),
+        ),
+    )
+
     private fun storyboardConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = storyboardSchema
@@ -117,11 +149,22 @@ class StoryboardGenerator {
         }
     }
 
+    private fun voiceAnalysisConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = voiceAnalysisSchema
+        maxOutputTokens = 1024
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     private val systemDirectorInstruction = content {
         text(
             "You are an expert voiceover writer, film editor, and motion graphics director. " +
-                "Always output clean English visual search queries (clipSearchQuery & fallbackClipQuery) suitable for real stock video footage lookup, " +
-                "even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or another language. " +
+                "For clipSearchQuery and fallbackClipQuery, ALWAYS use short, literal, widely filmed English nouns " +
+                "(1-2 words max, like 'ocean waves', 'train night', 'solar panel', 'rocket launch', 'forest mist') " +
+                "that reliably return real stock footage on Wikimedia Commons — NEVER use abstract or poetic phrases. " +
+                "Do this even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or another language. " +
                 "When asked for longer videos (60 seconds to 5 minutes), write rich, complete multi-sentence narration segments so total spoken duration genuinely matches the requested length."
         )
     }
@@ -139,6 +182,20 @@ class StoryboardGenerator {
             modelName = "gemini-3.5-flash-lite",
             generationConfig = storyboardConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemDirectorInstruction,
+        )
+    }
+
+    private val primaryVoiceAnalysisModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = voiceAnalysisConfig(ThinkingLevel.LOW),
+        )
+    }
+
+    private val fallbackVoiceAnalysisModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = voiceAnalysisConfig(ThinkingLevel.MINIMAL),
         )
     }
 
@@ -160,13 +217,15 @@ class StoryboardGenerator {
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T,
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(primaryTimeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -175,7 +234,66 @@ class StoryboardGenerator {
             }
             Log.w(TAG, "Primary model hit transient failure; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return withTimeout(fallbackTimeoutMs) { block(fallback) }
+    }
+
+    suspend fun analyzeCustomVoiceSample(
+        audioBytes: ByteArray,
+        mimeType: String,
+    ): CustomVoiceAnalysis {
+        val personaDescriptions = VoicePersona.entries.joinToString("\n") {
+            "- ${it.name}: ${it.genderTag}, ${it.styleLabel} (${it.stylePromptHint})"
+        }
+        val promptContent = com.google.firebase.ai.type.Content(
+            parts = listOf(
+                InlineDataPart(audioBytes, mimeType),
+                com.google.firebase.ai.type.TextPart(
+                    "Listen carefully to this speaker's voice sample and analyze its gender/register, pitch, speaking pace, warmth, and delivery energy.\n" +
+                        "Pick the closest matching studio voice persona from this list:\n" +
+                        personaDescriptions + "\n\n" +
+                        "Return JSON with matchedPersona, speechRate (0.80 to 1.35), speechPitch (0.82 to 1.20), " +
+                        "a brief styleSummary (4 to 8 words), and a concise stylePromptHint for directing TTS narration."
+                ),
+            )
+        )
+
+        val rawJson = runWithFallback(
+            primary = primaryVoiceAnalysisModel,
+            fallback = fallbackVoiceAnalysisModel,
+            primaryTimeoutMs = VOICE_ANALYSIS_TIMEOUT_MS,
+            fallbackTimeoutMs = VOICE_ANALYSIS_TIMEOUT_MS,
+        ) { model ->
+            model.generateContent(promptContent).text.orEmpty()
+        }
+
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("Empty voice analysis response.")
+        }
+
+        val obj = JSONObject(rawJson)
+        val persona = runCatching {
+            VoicePersona.valueOf(obj.optString("matchedPersona", VoicePersona.KORE.name))
+        }.getOrDefault(VoicePersona.KORE)
+        val rate = obj.optDouble("speechRate", persona.defaultRate.toDouble())
+            .toFloat()
+            .coerceIn(0.80f, 1.35f)
+        val pitch = obj.optDouble("speechPitch", persona.defaultPitch.toDouble())
+            .toFloat()
+            .coerceIn(0.82f, 1.20f)
+        val summary = obj.optString("styleSummary", "${persona.genderTag} • ${persona.styleLabel}")
+            .trim()
+            .ifBlank { "${persona.genderTag} • ${persona.styleLabel}" }
+        val hint = obj.optString("stylePromptHint", persona.stylePromptHint)
+            .trim()
+            .ifBlank { persona.stylePromptHint }
+
+        return CustomVoiceAnalysis(
+            matchedPersona = persona,
+            speechRate = rate,
+            speechPitch = pitch,
+            styleSummary = summary,
+            stylePromptHint = hint,
+        )
     }
 
     suspend fun generateStoryboard(
@@ -197,7 +315,7 @@ class StoryboardGenerator {
                 appendLine("Preferred narration locale: ${voiceLanguage.localeTag}")
             }
             appendLine("Preserve all of the user's script text and language across the scenes' narrationText without truncating.")
-            appendLine("Ensure clipSearchQuery and fallbackClipQuery use clean English visual keywords for real stock footage lookup.")
+            appendLine("CRITICAL for clipSearchQuery & fallbackClipQuery: use short, literal 1-2 word English nouns that exist as real stock video footage (e.g., 'city street', 'ocean waves', 'sunrise clouds'), with NO poetic phrasing.")
         }
 
         val rawJson = streamStructuredJson(prompt)
@@ -240,7 +358,7 @@ class StoryboardGenerator {
                 appendLine("   Match the language of the user's topic prompt (e.g., if Bengali/Banglish request for Bengali, write natural Bengali; if English, write English).")
             }
             appendLine("2. Split the voiceover into $sceneCount sequential spoken beats (scenes). For longer videos, give each scene 1 to 3 rich spoken sentences (~8-15 seconds per scene) so total audio reaches ~$safeSeconds seconds.")
-            appendLine("3. For EACH voice beat, pick distinct, concrete English stock-video search keywords (clipSearchQuery + broader fallbackClipQuery) so each beat shows a different real-world video clip matching what the voice is saying.")
+            appendLine("3. For EACH voice beat, pick distinct, short, concrete 1-2 word English nouns for clipSearchQuery (e.g., 'rain street', 'galaxy stars', 'coral reef', 'solar panel') and a single broad English noun for fallbackClipQuery (e.g., 'rain', 'space', 'ocean', 'energy') so real video footage is reliably found and matched to the voice.")
             appendLine("4. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${visualStyle.label}.")
             appendLine("5. Prefer CINEMATIC_CAPTION or LOWER_THIRD_SPLIT motion templates so the real video clips remain clearly visible behind the voice-synced captions.")
         }
@@ -315,8 +433,8 @@ class StoryboardGenerator {
                         captionSubtitle = obj.optString("captionSubtitle").trim(),
                         motionTemplate = template,
                         transitionType = transition,
-                        clipSearchQuery = obj.optString("clipSearchQuery", "nature motion").trim(),
-                        fallbackClipQuery = obj.optString("fallbackClipQuery", "abstract light").trim(),
+                        clipSearchQuery = obj.optString("clipSearchQuery", "nature").trim(),
+                        fallbackClipQuery = obj.optString("fallbackClipQuery", "sky").trim(),
                         aiImagePrompt = obj.optString("aiImagePrompt", "cinematic atmospheric scene").trim(),
                         accentHex = accentHex,
                         durationMs = estimatedMs,

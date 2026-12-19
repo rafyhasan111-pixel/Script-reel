@@ -5,9 +5,11 @@ import com.example.data.model.CreationMode
 import com.example.data.model.MotionTemplate
 import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
+import com.example.data.model.CustomVoiceMode
 import com.example.data.model.VideoProject
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
+import com.example.data.model.VoicePersona
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -31,9 +33,12 @@ class ProjectRepository(private val dao: ScriptReelDao) {
             aspectRatioName = project.aspectRatio.name,
             visualStyleName = project.visualStyle.name,
             voiceLanguageName = project.voiceLanguage.name,
+            voicePersonaName = project.voicePersona.name,
             speechRate = project.speechRate,
             speechPitch = project.speechPitch,
             detectedLocaleTag = project.detectedLocaleTag,
+            customVoiceAudioPath = project.customVoiceAudioPath,
+            customVoiceModeName = project.customVoiceMode.name,
             exportedMp4Path = project.exportedMp4Path,
             createdAtMs = project.createdAtMs,
         )
@@ -84,9 +89,14 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
             .getOrDefault(VisualStyle.KINETIC_NEON),
         voiceLanguage = runCatching { VoiceLanguageOption.valueOf(project.voiceLanguageName) }
             .getOrDefault(VoiceLanguageOption.AUTO),
+        voicePersona = runCatching { VoicePersona.valueOf(project.voicePersonaName) }
+            .getOrDefault(VoicePersona.KORE),
         speechRate = project.speechRate,
         speechPitch = project.speechPitch,
         detectedLocaleTag = project.detectedLocaleTag,
+        customVoiceAudioPath = project.customVoiceAudioPath,
+        customVoiceMode = runCatching { CustomVoiceMode.valueOf(project.customVoiceModeName) }
+            .getOrDefault(CustomVoiceMode.MATCH_VOICE_STYLE),
         exportedMp4Path = project.exportedMp4Path,
         createdAtMs = project.createdAtMs,
         scenes = scenes.sortedBy { it.sceneIndex }.map { entity ->

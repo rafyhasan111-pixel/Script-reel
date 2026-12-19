@@ -28,9 +28,12 @@ data class ProjectEntity(
     val aspectRatioName: String,
     val visualStyleName: String,
     val voiceLanguageName: String,
+    val voicePersonaName: String = "KORE",
     val speechRate: Float,
     val speechPitch: Float,
     val detectedLocaleTag: String,
+    val customVoiceAudioPath: String? = null,
+    val customVoiceModeName: String = "MATCH_VOICE_STYLE",
     val exportedMp4Path: String?,
     val createdAtMs: Long,
 )
@@ -116,7 +119,7 @@ interface ScriptReelDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -137,6 +140,20 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN voicePersonaName TEXT NOT NULL DEFAULT 'KORE'"
+                )
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN customVoiceAudioPath TEXT"
+                )
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN customVoiceModeName TEXT NOT NULL DEFAULT 'MATCH_VOICE_STYLE'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -144,7 +161,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                     ScriptReelDatabase::class.java,
                     "scriptreel.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.StoryboardGenerator
+import com.example.data.local.CustomVoiceStore
 import com.example.data.local.ProjectRepository
 import com.example.data.local.ScriptReelDatabase
 import com.example.data.media.ClipMatcherService
@@ -14,6 +15,8 @@ import com.example.data.media.VoiceoverSynthesizer
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.ClipCandidate
 import com.example.data.model.CreationMode
+import com.example.data.model.CustomVoiceMode
+import com.example.data.model.CustomVoiceProfile
 import com.example.data.model.MotionTemplate
 import com.example.data.model.PromptPreset
 import com.example.data.model.SceneItem
@@ -23,10 +26,12 @@ import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VideoProject
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
+import com.example.data.model.VoicePersona
 import com.example.data.model.VoiceToneStyle
 import com.example.firebase.readDebugAppCheckToken
 import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -37,10 +42,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
 private const val TAG = "StudioViewModel"
+private const val MAX_VOICE_ANALYSIS_BYTES = 10 * 1024 * 1024
 
 sealed interface GenerationState {
     data object Idle : GenerationState
@@ -77,6 +84,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = ProjectRepository(
         ScriptReelDatabase.getInstance(application).dao()
     )
+    private val customVoiceStore = CustomVoiceStore(application)
     private val storyboardGenerator = StoryboardGenerator()
     val clipMatcherService = ClipMatcherService(application)
     val voiceoverSynthesizer = VoiceoverSynthesizer(application)
@@ -112,11 +120,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceLanguage = MutableStateFlow(VoiceLanguageOption.AUTO)
     val voiceLanguage: StateFlow<VoiceLanguageOption> = _voiceLanguage.asStateFlow()
 
+    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.KORE)
+    val selectedVoicePersona: StateFlow<VoicePersona> = _selectedVoicePersona.asStateFlow()
+
     private val _speechRate = MutableStateFlow(1.0f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
     private val _speechPitch = MutableStateFlow(1.0f)
     val speechPitch: StateFlow<Float> = _speechPitch.asStateFlow()
+
+    // Custom Voice Studio state
+    private val _savedCustomVoices = MutableStateFlow<List<CustomVoiceProfile>>(emptyList())
+    val savedCustomVoices: StateFlow<List<CustomVoiceProfile>> = _savedCustomVoices.asStateFlow()
+
+    private val _activeCustomVoice = MutableStateFlow<CustomVoiceProfile?>(null)
+    val activeCustomVoice: StateFlow<CustomVoiceProfile?> = _activeCustomVoice.asStateFlow()
+
+    private val _customVoiceMode = MutableStateFlow(CustomVoiceMode.MATCH_VOICE_STYLE)
+    val customVoiceMode: StateFlow<CustomVoiceMode> = _customVoiceMode.asStateFlow()
+
+    private val _isAnalyzingVoice = MutableStateFlow(false)
+    val isAnalyzingVoice: StateFlow<Boolean> = _isAnalyzingVoice.asStateFlow()
+
+    private val _previewingVoiceId = MutableStateFlow<String?>(null)
+    val previewingVoiceId: StateFlow<String?> = _previewingVoiceId.asStateFlow()
+
+    private val _voiceFeedbackMessage = MutableStateFlow<String?>(null)
+    val voiceFeedbackMessage: StateFlow<String?> = _voiceFeedbackMessage.asStateFlow()
 
     private val _useAiGeneratedVisuals = MutableStateFlow(false)
     val useAiGeneratedVisuals: StateFlow<Boolean> = _useAiGeneratedVisuals.asStateFlow()
@@ -138,6 +168,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isSceneUpdating = MutableStateFlow(false)
     val isSceneUpdating: StateFlow<Boolean> = _isSceneUpdating.asStateFlow()
+
+    init {
+        _savedCustomVoices.value = customVoiceStore.loadProfiles()
+    }
 
     val promptPresets: List<PromptPreset> = listOf(
         PromptPreset(
@@ -259,6 +293,207 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _voiceLanguage.value = lang
     }
 
+    fun selectVoicePersona(persona: VoicePersona) {
+        _selectedVoicePersona.value = persona
+        _activeCustomVoice.value = null
+        _speechRate.value = persona.defaultRate
+        _speechPitch.value = persona.defaultPitch
+    }
+
+    fun previewVoice(persona: VoicePersona) {
+        viewModelScope.launch {
+            _previewingVoiceId.value = persona.name
+            try {
+                val localeTag = if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
+                    "en-US"
+                } else {
+                    _voiceLanguage.value.localeTag
+                }
+                voiceoverSynthesizer.previewPersonaVoice(
+                    persona = persona,
+                    localeTag = localeTag,
+                    speechRate = persona.defaultRate,
+                    speechPitch = persona.defaultPitch,
+                )
+            } finally {
+                _previewingVoiceId.value = null
+            }
+        }
+    }
+
+    fun setCustomVoiceMode(mode: CustomVoiceMode) {
+        _customVoiceMode.value = mode
+        _activeCustomVoice.value?.let { current ->
+            val updated = current.copy(mode = mode)
+            _activeCustomVoice.value = updated
+            val newList = _savedCustomVoices.value.map { if (it.id == updated.id) updated else it }
+            _savedCustomVoices.value = newList
+            customVoiceStore.saveProfiles(newList)
+        }
+    }
+
+    fun importCustomVoiceUri(uri: Uri, mode: CustomVoiceMode) {
+        viewModelScope.launch {
+            _isAnalyzingVoice.value = true
+            _voiceFeedbackMessage.value = null
+            val copied = withContext(Dispatchers.IO) {
+                customVoiceStore.copyAudioUriToStorage(uri)
+            }
+            if (copied == null) {
+                _isAnalyzingVoice.value = false
+                _voiceFeedbackMessage.value = "Could not read selected audio file. Please pick an MP3, M4A, or WAV file."
+                return@launch
+            }
+            val (file, label) = copied
+            processAndSaveCustomVoice(file, label, mode)
+        }
+    }
+
+    fun addRecordedCustomVoice(file: File, mode: CustomVoiceMode) {
+        viewModelScope.launch {
+            _isAnalyzingVoice.value = true
+            _voiceFeedbackMessage.value = null
+            val name = "My Voice #${_savedCustomVoices.value.size + 1}"
+            processAndSaveCustomVoice(file, name, mode)
+        }
+    }
+
+    private suspend fun processAndSaveCustomVoice(
+        file: File,
+        label: String,
+        mode: CustomVoiceMode,
+    ) {
+        try {
+            val durationMs = withContext(Dispatchers.IO) {
+                VoiceoverSynthesizer.readAudioDurationMs(file)
+            }
+            var matchedPersona = _selectedVoicePersona.value
+            var matchedRate = _speechRate.value
+            var matchedPitch = _speechPitch.value
+            var summary = "Custom recorded narration"
+            var styleHint = matchedPersona.stylePromptHint
+
+            if (mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+                val readyError = verifyFirebaseReady()
+                if (readyError == null) {
+                    val analysis = runCatching {
+                        val bytes = withContext(Dispatchers.IO) {
+                            file.inputStream().use { input ->
+                                val maxRead = minOf(file.length(), MAX_VOICE_ANALYSIS_BYTES.toLong()).toInt()
+                                val buf = ByteArray(maxRead)
+                                var offset = 0
+                                while (offset < maxRead) {
+                                    val r = input.read(buf, offset, maxRead - offset)
+                                    if (r <= 0) break
+                                    offset += r
+                                }
+                                if (offset == buf.size) buf else buf.copyOf(offset)
+                            }
+                        }
+                        val mime = audioMimeForExtension(file.extension)
+                        storyboardGenerator.analyzeCustomVoiceSample(bytes, mime)
+                    }.getOrNull()
+
+                    if (analysis != null) {
+                        matchedPersona = analysis.matchedPersona
+                        matchedRate = analysis.speechRate
+                        matchedPitch = analysis.speechPitch
+                        summary = analysis.styleSummary
+                        styleHint = analysis.stylePromptHint
+                    } else {
+                        summary = "Saved sample • Using ${matchedPersona.displayName} style"
+                    }
+                }
+            } else {
+                summary = "Full recording (${(durationMs / 1000L).coerceAtLeast(1L)}s)"
+            }
+
+            val profile = CustomVoiceProfile(
+                name = label,
+                audioPath = file.absolutePath,
+                mode = mode,
+                matchedPersonaName = matchedPersona.name,
+                matchedRate = matchedRate,
+                matchedPitch = matchedPitch,
+                styleSummary = summary,
+                stylePromptHint = styleHint,
+                durationMs = durationMs,
+            )
+
+            val updatedList = listOf(profile) + _savedCustomVoices.value
+            _savedCustomVoices.value = updatedList
+            customVoiceStore.saveProfiles(updatedList)
+            _activeCustomVoice.value = profile
+            _customVoiceMode.value = mode
+
+            if (mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+                _selectedVoicePersona.value = matchedPersona
+                _speechRate.value = matchedRate
+                _speechPitch.value = matchedPitch
+                _voiceFeedbackMessage.value = "Voice matched to ${matchedPersona.displayName} ($summary)."
+            } else {
+                _voiceFeedbackMessage.value = "Ready! Your full recording (${(durationMs / 1000L).coerceAtLeast(1L)}s) will narrate the video."
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving custom voice", e)
+            _voiceFeedbackMessage.value = e.localizedMessage ?: "Failed to process custom voice."
+        } finally {
+            _isAnalyzingVoice.value = false
+        }
+    }
+
+    fun selectCustomVoice(profile: CustomVoiceProfile?) {
+        _activeCustomVoice.value = profile
+        if (profile != null) {
+            _customVoiceMode.value = profile.mode
+            if (profile.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+                _selectedVoicePersona.value = profile.matchedPersona
+                _speechRate.value = profile.matchedRate
+                _speechPitch.value = profile.matchedPitch
+            }
+        }
+    }
+
+    fun previewCustomVoice(profile: CustomVoiceProfile) {
+        viewModelScope.launch {
+            _previewingVoiceId.value = profile.id
+            try {
+                if (profile.mode == CustomVoiceMode.DIRECT_NARRATION) {
+                    voiceoverSynthesizer.playAudioFile(File(profile.audioPath))
+                } else {
+                    val localeTag = if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
+                        "en-US"
+                    } else {
+                        _voiceLanguage.value.localeTag
+                    }
+                    voiceoverSynthesizer.previewPersonaVoice(
+                        persona = profile.matchedPersona,
+                        localeTag = localeTag,
+                        speechRate = profile.matchedRate,
+                        speechPitch = profile.matchedPitch,
+                        styleDirection = profile.stylePromptHint,
+                    )
+                }
+            } finally {
+                _previewingVoiceId.value = null
+            }
+        }
+    }
+
+    fun deleteCustomVoice(profile: CustomVoiceProfile) {
+        customVoiceStore.deleteProfileFile(profile)
+        val updated = _savedCustomVoices.value.filterNot { it.id == profile.id }
+        _savedCustomVoices.value = updated
+        customVoiceStore.saveProfiles(updated)
+        if (_activeCustomVoice.value?.id == profile.id) {
+            _activeCustomVoice.value = null
+        }
+    }
+
+    fun clearVoiceFeedback() {
+        _voiceFeedbackMessage.value = null
+    }
+
     fun setSpeechRate(rate: Float) {
         _speechRate.value = rate
     }
@@ -323,6 +558,65 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return GenerationState.Error(rawMsg)
     }
 
+    private fun audioMimeForExtension(ext: String): String = when (ext.lowercase()) {
+        "mp3" -> "audio/mp3"
+        "wav" -> "audio/wav"
+        "ogg", "opus" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "aac" -> "audio/aac"
+        else -> "audio/mp4"
+    }
+
+    private fun distributeDurationAcrossScenes(scenes: List<SceneItem>, totalDurationMs: Long): List<SceneItem> {
+        if (scenes.isEmpty() || totalDurationMs <= 0L) return scenes
+        val weights = scenes.map { scene ->
+            scene.narrationText.trim().split(Regex("\\s+")).count { it.isNotBlank() }.coerceAtLeast(3).toFloat()
+        }
+        val weightSum = weights.sum().coerceAtLeast(1f)
+        var allocated = 0L
+        return scenes.mapIndexed { idx, scene ->
+            val dur = if (idx == scenes.lastIndex) {
+                (totalDurationMs - allocated).coerceAtLeast(1800L)
+            } else {
+                ((totalDurationMs * (weights[idx] / weightSum)).toLong()).coerceAtLeast(1800L)
+            }
+            allocated += dur
+            scene.copy(durationMs = dur, voiceoverWavPath = null)
+        }
+    }
+
+    private suspend fun fetchVerifiedClip(
+        projectId: String,
+        scene: SceneItem,
+        excludeUrls: MutableSet<String>?,
+    ): SceneItem {
+        val candidates = clipMatcherService.searchMatchingClips(
+            query = scene.clipSearchQuery,
+            fallbackQuery = scene.fallbackClipQuery,
+            excludeUrls = excludeUrls ?: emptySet(),
+            limit = 10,
+        )
+        val ordered = if (excludeUrls != null) {
+            candidates.filter { it.mediaUrl !in excludeUrls }.ifEmpty { candidates }
+        } else {
+            candidates
+        }
+
+        // Try up to 3 top candidates and verify each actually decodes frames before accepting
+        for (candidate in ordered.take(3)) {
+            val cachedFile = clipMatcherService.downloadClipAsset(projectId, scene.id, candidate)
+            if (cachedFile != null) {
+                excludeUrls?.add(candidate.mediaUrl)
+                return scene.copy(
+                    clipLocalPath = cachedFile.absolutePath,
+                    clipThumbnailUrl = candidate.thumbnailUrl,
+                    clipIsVideo = cachedFile.extension.lowercase() in listOf("mp4", "webm"),
+                )
+            }
+        }
+        return scene
+    }
+
     fun generateCurrentMode() {
         when (_creationMode.value) {
             CreationMode.SCRIPT_TO_MOTION -> generateVideoProject()
@@ -350,6 +644,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val targetSeconds = _targetDurationSeconds.value
         val chosenTone = _voiceToneStyle.value
         val userClips = _attachedClipUris.value
+        val customVoice = _activeCustomVoice.value
+        val activeMode = _customVoiceMode.value
+        val useDirectNarration = customVoice != null &&
+            activeMode == CustomVoiceMode.DIRECT_NARRATION &&
+            File(customVoice.audioPath).exists()
+        val activePersona = if (customVoice?.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+            customVoice.matchedPersona
+        } else {
+            _selectedVoicePersona.value
+        }
+        val styleDirection = if (customVoice?.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+            customVoice.stylePromptHint
+        } else {
+            "${activePersona.stylePromptHint}, ${chosenTone.instruction}"
+        }
 
         viewModelScope.launch {
             try {
@@ -371,43 +680,59 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
                 val projectId = UUID.randomUUID().toString()
 
-                _generationState.value = GenerationState.Processing(
-                    stepIndex = 2,
-                    totalSteps = 4,
-                    label = "Creating voiceover audio (${plan.scenes.size} segments)…",
-                    progress = 0.42f,
-                )
-
-                val voicedScenes = mutableListOf<SceneItem>()
-                for ((idx, scene) in plan.scenes.withIndex()) {
-                    val pct = 0.25f + 0.30f * ((idx + 1).toFloat() / plan.scenes.size)
+                val voicedScenes = if (useDirectNarration && customVoice != null) {
+                    val customDurationMs = withContext(Dispatchers.IO) {
+                        VoiceoverSynthesizer.readAudioDurationMs(File(customVoice.audioPath))
+                            .coerceAtLeast(targetSeconds * 1000L)
+                    }
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 2,
                         totalSteps = 4,
-                        label = "Synthesizing voice segment ${idx + 1} of ${plan.scenes.size}…",
-                        progress = pct,
+                        label = "Syncing scenes to your recorded voice (${customDurationMs / 1000L}s)…",
+                        progress = 0.50f,
                     )
-                    val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
-                        projectId = projectId,
-                        sceneId = scene.id,
-                        text = scene.narrationText,
-                        localeTag = plan.detectedLocaleTag,
-                        speechRate = chosenRate,
-                        speechPitch = chosenPitch,
-                        fallbackDurationMs = scene.durationMs,
+                    distributeDurationAcrossScenes(plan.scenes, customDurationMs)
+                } else {
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 2,
+                        totalSteps = 4,
+                        label = "Creating ${activePersona.displayName} AI voiceover (${plan.scenes.size} segments)…",
+                        progress = 0.42f,
                     )
-                    voicedScenes.add(
-                        scene.copy(
-                            voiceoverWavPath = audio.wavFile?.absolutePath,
-                            durationMs = audio.durationMs,
-                        )
-                    )
+                    mutableListOf<SceneItem>().apply {
+                        for ((idx, scene) in plan.scenes.withIndex()) {
+                            val pct = 0.25f + 0.30f * ((idx + 1).toFloat() / plan.scenes.size)
+                            _generationState.value = GenerationState.Processing(
+                                stepIndex = 2,
+                                totalSteps = 4,
+                                label = "Voicing segment ${idx + 1} of ${plan.scenes.size} (${activePersona.displayName})…",
+                                progress = pct,
+                            )
+                            val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                                projectId = projectId,
+                                sceneId = scene.id,
+                                text = scene.narrationText,
+                                localeTag = plan.detectedLocaleTag,
+                                speechRate = chosenRate,
+                                speechPitch = chosenPitch,
+                                fallbackDurationMs = scene.durationMs,
+                                persona = activePersona,
+                                styleDirection = styleDirection,
+                            )
+                            add(
+                                scene.copy(
+                                    voiceoverWavPath = audio.wavFile?.absolutePath,
+                                    durationMs = audio.durationMs,
+                                )
+                            )
+                        }
+                    }
                 }
 
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 3,
                     totalSteps = 4,
-                    label = "Finding & downloading real video clips for each voice beat…",
+                    label = "Finding & verifying real video clips for each beat…",
                     progress = 0.72f,
                 )
 
@@ -418,7 +743,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "Matching real clip ${idx + 1} of ${voicedScenes.size}…",
+                        label = "Matching verified clip ${idx + 1} of ${voicedScenes.size}…",
                         progress = pct,
                     )
                     val pickedUri = userClips.getOrNull(idx)?.toString()
@@ -426,29 +751,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         finalScenes.add(scene.copy(userPickedUri = pickedUri))
                         continue
                     }
-
-                    val candidates = clipMatcherService.searchMatchingClips(
-                        query = scene.clipSearchQuery,
-                        fallbackQuery = scene.fallbackClipQuery,
-                        excludeUrls = usedClipUrls,
-                        limit = 8,
-                    )
-                    val chosen = candidates.firstOrNull { it.mediaUrl !in usedClipUrls }
-                        ?: candidates.firstOrNull()
-
-                    if (chosen != null) {
-                        usedClipUrls.add(chosen.mediaUrl)
-                        val cachedFile = clipMatcherService.downloadClipAsset(projectId, scene.id, chosen)
-                        finalScenes.add(
-                            scene.copy(
-                                clipLocalPath = cachedFile?.absolutePath,
-                                clipThumbnailUrl = chosen.thumbnailUrl,
-                                clipIsVideo = cachedFile?.extension?.lowercase() in listOf("mp4", "webm"),
-                            )
-                        )
-                    } else {
-                        finalScenes.add(scene)
-                    }
+                    finalScenes.add(fetchVerifiedClip(projectId, scene, usedClipUrls))
                 }
 
                 _generationState.value = GenerationState.Processing(
@@ -466,9 +769,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     aspectRatio = chosenRatio,
                     visualStyle = chosenStyle,
                     voiceLanguage = chosenVoice,
+                    voicePersona = activePersona,
                     speechRate = chosenRate,
                     speechPitch = chosenPitch,
                     detectedLocaleTag = plan.detectedLocaleTag,
+                    customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
+                    customVoiceMode = activeMode,
                     scenes = finalScenes,
                 )
                 repository.saveProject(project)
@@ -506,6 +812,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val chosenPitch = _speechPitch.value
         val userClips = _attachedClipUris.value
         val preferAiArt = _useAiGeneratedVisuals.value
+        val customVoice = _activeCustomVoice.value
+        val activeMode = _customVoiceMode.value
+        val useDirectNarration = customVoice != null &&
+            activeMode == CustomVoiceMode.DIRECT_NARRATION &&
+            File(customVoice.audioPath).exists()
+        val activePersona = if (customVoice?.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+            customVoice.matchedPersona
+        } else {
+            _selectedVoicePersona.value
+        }
+        val styleDirection = if (customVoice?.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+            customVoice.stylePromptHint
+        } else {
+            activePersona.stylePromptHint
+        }
 
         viewModelScope.launch {
             try {
@@ -528,7 +849,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 2,
                     totalSteps = 4,
-                    label = "Matching video clips & visual backdrops…",
+                    label = "Matching & verifying video clips for every scene…",
                     progress = 0.45f,
                 )
 
@@ -553,50 +874,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             }
 
-                            val candidates = clipMatcherService.searchMatchingClips(
-                                query = scene.clipSearchQuery,
-                                fallbackQuery = scene.fallbackClipQuery,
-                                limit = 6,
-                            )
-                            val firstMatch = candidates.firstOrNull()
-                            if (firstMatch != null) {
-                                val cachedFile = clipMatcherService.downloadClipAsset(projectId, scene.id, firstMatch)
-                                scene.copy(
-                                    clipLocalPath = cachedFile?.absolutePath,
-                                    clipThumbnailUrl = firstMatch.thumbnailUrl,
-                                    clipIsVideo = cachedFile?.extension?.lowercase() in listOf("mp4", "webm"),
-                                )
-                            } else {
-                                scene
-                            }
+                            fetchVerifiedClip(projectId, scene, excludeUrls = null)
                         }
                     }.awaitAll()
                 }
 
-                _generationState.value = GenerationState.Processing(
-                    stepIndex = 3,
-                    totalSteps = 4,
-                    label = "Synthesizing voiceover narration track…",
-                    progress = 0.78f,
-                )
-
-                val finalScenes = mutableListOf<SceneItem>()
-                for (scene in enrichedWithClips) {
-                    val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
-                        projectId = projectId,
-                        sceneId = scene.id,
-                        text = scene.narrationText,
-                        localeTag = plan.detectedLocaleTag,
-                        speechRate = chosenRate,
-                        speechPitch = chosenPitch,
-                        fallbackDurationMs = scene.durationMs,
+                val finalScenes = if (useDirectNarration && customVoice != null) {
+                    val customDurationMs = withContext(Dispatchers.IO) {
+                        VoiceoverSynthesizer.readAudioDurationMs(File(customVoice.audioPath))
+                            .coerceAtLeast(enrichedWithClips.size * 3000L)
+                    }
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 3,
+                        totalSteps = 4,
+                        label = "Syncing scenes to your recorded narration…",
+                        progress = 0.80f,
                     )
-                    finalScenes.add(
-                        scene.copy(
-                            voiceoverWavPath = audio.wavFile?.absolutePath,
-                            durationMs = audio.durationMs,
-                        )
+                    distributeDurationAcrossScenes(enrichedWithClips, customDurationMs)
+                } else {
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 3,
+                        totalSteps = 4,
+                        label = "Synthesizing ${activePersona.displayName} AI voiceover…",
+                        progress = 0.78f,
                     )
+                    mutableListOf<SceneItem>().apply {
+                        for (scene in enrichedWithClips) {
+                            val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                                projectId = projectId,
+                                sceneId = scene.id,
+                                text = scene.narrationText,
+                                localeTag = plan.detectedLocaleTag,
+                                speechRate = chosenRate,
+                                speechPitch = chosenPitch,
+                                fallbackDurationMs = scene.durationMs,
+                                persona = activePersona,
+                                styleDirection = styleDirection,
+                            )
+                            add(
+                                scene.copy(
+                                    voiceoverWavPath = audio.wavFile?.absolutePath,
+                                    durationMs = audio.durationMs,
+                                )
+                            )
+                        }
+                    }
                 }
 
                 _generationState.value = GenerationState.Processing(
@@ -614,9 +936,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     aspectRatio = chosenRatio,
                     visualStyle = chosenStyle,
                     voiceLanguage = chosenVoice,
+                    voicePersona = activePersona,
                     speechRate = chosenRate,
                     speechPitch = chosenPitch,
                     detectedLocaleTag = plan.detectedLocaleTag,
+                    customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
+                    customVoiceMode = activeMode,
                     scenes = finalScenes,
                 )
                 repository.saveProject(project)
@@ -649,7 +974,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val target = project.scenes.find { it.id == sceneId } ?: return@launch
                 val narrationChanged = target.narrationText != narration.trim()
-                val updatedScene = if (narrationChanged && narration.isNotBlank()) {
+                val isDirect = project.customVoiceMode == CustomVoiceMode.DIRECT_NARRATION &&
+                    !project.customVoiceAudioPath.isNullOrBlank()
+                val updatedScene = if (narrationChanged && narration.isNotBlank() && !isDirect) {
                     val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
                         projectId = project.id,
                         sceneId = target.id,
@@ -658,6 +985,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         speechRate = project.speechRate,
                         speechPitch = project.speechPitch,
                         fallbackDurationMs = target.durationMs,
+                        persona = project.voicePersona,
+                        styleDirection = project.voicePersona.stylePromptHint,
                     )
                     target.copy(
                         motionHeadline = headline.trim(),
@@ -672,6 +1001,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     target.copy(
                         motionHeadline = headline.trim(),
                         captionSubtitle = subtitle.trim(),
+                        narrationText = narration.trim(),
                         motionTemplate = motionTemplate,
                         transitionType = transitionType,
                     )
@@ -696,7 +1026,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _clipSearchState.value = ClipSearchState.Loading
             try {
-                val results = clipMatcherService.searchMatchingClips(query = query, limit = 8)
+                val results = clipMatcherService.searchMatchingClips(query = query, limit = 10)
                 if (results.isEmpty()) {
                     _clipSearchState.value = ClipSearchState.Error("No matching clips found for \"$query\".")
                 } else {
@@ -718,7 +1048,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val file = clipMatcherService.downloadClipAsset(project.id, sceneId, candidate)
                 if (file == null) {
-                    _sceneEditMessage.value = "Could not download selected clip."
+                    _sceneEditMessage.value = "Could not download playable clip."
                     return@launch
                 }
                 val updatedProject = project.copy(
