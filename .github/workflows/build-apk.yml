@@ -87,20 +87,56 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -euo pipefail
-          if [ -s app/google-services.json ]; then
-            echo "Using existing app/google-services.json from repository."
-          elif [ -n "${GOOGLE_SERVICES_JSON}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          else
-            echo "::error::app/google-services.json is missing and GOOGLE_SERVICES_JSON secret is empty."
-            exit 1
-          fi
-          python3 -c 'import json; json.load(open("app/google-services.json", encoding="utf-8"))' || {
-            echo "::error::app/google-services.json is not valid JSON. Check the GOOGLE_SERVICES_JSON secret."
-            exit 1
-          }
-          echo "Verified app/google-services.json is valid JSON."
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          target = pathlib.Path("app/google-services.json")
+          target_pkg = "com.aistudio.scriptreel.vqmzpt"
+
+          if target.exists() and target.stat().st_size > 0:
+              raw = target.read_text(encoding="utf-8-sig")
+              source = "repository file app/google-services.json"
+          else:
+              raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+              source = "GOOGLE_SERVICES_JSON secret"
+
+          raw = raw.lstrip("\ufeff").strip()
+          if not raw:
+              print("::error::app/google-services.json is missing and GOOGLE_SERVICES_JSON secret is empty.")
+              sys.exit(1)
+
+          if raw.startswith("```"):
+              lines = raw.splitlines()
+              if len(lines) >= 2 and lines[-1].strip() == "```":
+                  raw = "\n".join(lines[1:-1]).strip()
+
+          try:
+              data = json.loads(raw)
+          except json.JSONDecodeError as exc:
+              print(f"::error::{source} is not valid JSON ({exc.msg} at line {exc.lineno}, column {exc.colno}).")
+              sys.exit(1)
+
+          clients = data.get("client")
+          if not isinstance(clients, list) or not clients:
+              print(f"::error::{source} is missing the 'client' list.")
+              sys.exit(1)
+
+          packages = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              for c in clients
+              if isinstance(c, dict)
+          ]
+          if target_pkg not in packages:
+              print(f"::error::{source} does not contain package '{target_pkg}'. Found: {packages}")
+              sys.exit(1)
+
+          target.parent.mkdir(parents=True, exist_ok=True)
+          target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          print(f"Verified app/google-services.json from {source} (matched {target_pkg}).")
+          PYEOF
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace --no-daemon
