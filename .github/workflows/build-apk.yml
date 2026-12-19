@@ -1,4 +1,4 @@
-{ name: Build Debug APK and Publish Release
+name: Build Debug APK and Publish Release
 
 on:
   push:
@@ -249,4 +249,4 @@ jobs:
               echo "- **Release Publish Outcome:** \`${PUBLISH_OUTCOME}\`"
             } >> "${GITHUB_STEP_SUMMARY}"
             exit 1
-          fi}
+          fi
