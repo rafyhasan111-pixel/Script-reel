@@ -14,6 +14,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.data.model.MotionTemplate
+import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
 import com.example.data.model.VisualStyle
@@ -99,6 +100,23 @@ object MotionGraphicsRenderer {
         // 4. Kinetic background motion graphics (subtle when real video clips are playing)
         if (!isRealClipsFocus || frames.isEmpty()) {
             drawKineticBackdrop(canvas, w, h, accentColor, secondaryColor, p)
+        }
+
+        // 4b. Automatic psychological editorial animation overlay when beat is psychological
+        val psychAnim = PsychologyAnimations.resolveForScene(
+            assigned = scene.psychologyAnimation,
+            narrationText = scene.narrationText,
+            headline = scene.motionHeadline,
+        )
+        if (psychAnim != PsychologyAnimationType.NONE) {
+            PsychologyAnimations.draw(
+                canvas = canvas,
+                rect = RectF(0f, 0f, w, h),
+                type = psychAnim,
+                progress = p,
+                accentColor = accentColor,
+                overlayMode = true,
+            )
         }
 
         // 5. Template-specific motion graphics & kinetic typography
@@ -194,6 +212,12 @@ object MotionGraphicsRenderer {
         canvas.save()
         canvas.clipPath(clipPath)
 
+        val psychAnim = PsychologyAnimations.resolveForScene(
+            assigned = scene.psychologyAnimation,
+            narrationText = scene.narrationText,
+            headline = scene.motionHeadline,
+        )
+
         if (frames.isNotEmpty()) {
             val frameIdx = if (frames.size > 1) {
                 (p * frames.size).toInt().coerceIn(0, frames.size - 1)
@@ -208,17 +232,128 @@ object MotionGraphicsRenderer {
                 sceneIndex = sceneNumber,
                 energyLevel = energy,
             )
+            // Layer translucent psychological animation motif directly over AI Art / clips
+            if (psychAnim != PsychologyAnimationType.NONE) {
+                PsychologyAnimations.draw(
+                    canvas = canvas,
+                    rect = frameRect,
+                    type = psychAnim,
+                    progress = p,
+                    accentColor = crimson,
+                    overlayMode = true,
+                )
+            }
+        } else if (psychAnim != PsychologyAnimationType.NONE) {
+            // Full bold centerpiece psychological animation when clip-free
+            PsychologyAnimations.draw(
+                canvas = canvas,
+                rect = frameRect,
+                type = psychAnim,
+                progress = p,
+                accentColor = crimson,
+                overlayMode = false,
+            )
+            val focal = animatedWords(scene.motionHeadline.trim(), p)
+            if (focal.isNotBlank()) {
+                val maxFocalW = (frameRect.width() * 0.86f).toInt().coerceAtLeast(80)
+                val focalPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(245, 250, 250, 250)
+                    textSize = minDim * 0.052f
+                    typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                    setShadowLayer(minDim * 0.022f, 0f, minDim * 0.004f, Color.argb(240, 0, 0, 0))
+                }
+                val focalLayout = StaticLayout.Builder.obtain(focal, 0, focal.length, focalPaint, maxFocalW)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.06f)
+                    .setMaxLines(2)
+                    .build()
+                val bottomScrim = LinearGradient(
+                    0f,
+                    frameRect.bottom - focalLayout.height - minDim * 0.14f,
+                    0f,
+                    frameRect.bottom,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(190, 0, 0, 0)),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                canvas.drawRect(
+                    RectF(frameRect.left, frameRect.bottom - focalLayout.height - minDim * 0.14f, frameRect.right, frameRect.bottom),
+                    Paint().apply { shader = bottomScrim },
+                )
+                canvas.save()
+                canvas.translate(
+                    frameRect.centerX() - maxFocalW / 2f,
+                    frameRect.bottom - focalLayout.height - minDim * 0.045f,
+                )
+                focalLayout.draw(canvas)
+                canvas.restore()
+            }
         } else {
-            // Dramatic red/black moody placeholder gradient when no frame decoded
+            // Rich clip-free animated dark cinema visual (pulsing glow + orbital lines + embers + key focus word)
+            val pulse = 0.85f + 0.15f * sin((p * 2f + sceneNumber * 0.4f) * PI).toFloat()
+            val glowX = frameRect.centerX() + frameRect.width() * 0.14f * sin((p * 1.4f + sceneNumber) * PI).toFloat()
+            val glowY = frameRect.centerY() + frameRect.height() * 0.08f * cos((p * 1.2f + sceneNumber) * PI).toFloat()
+            val beatAccent = if (scene.accentHex != 0L) scene.accentHex.toInt() else crimson
+            val blendAccent = Color.rgb(
+                (Color.red(crimson) * 0.65f + Color.red(beatAccent) * 0.35f).toInt().coerceIn(0, 255),
+                (Color.green(crimson) * 0.65f + Color.green(beatAccent) * 0.35f).toInt().coerceIn(0, 255),
+                (Color.blue(crimson) * 0.65f + Color.blue(beatAccent) * 0.35f).toInt().coerceIn(0, 255),
+            )
             val radial = RadialGradient(
-                frameRect.centerX(),
-                frameRect.centerY() * 0.96f,
-                maxOf(frameRect.width(), frameRect.height()) * 0.72f,
-                intArrayOf(withAlpha(crimson, 190), Color.rgb(34, 4, 4), Color.BLACK),
-                floatArrayOf(0f, 0.52f, 1f),
+                glowX,
+                glowY,
+                maxOf(frameRect.width(), frameRect.height()) * 0.78f * pulse,
+                intArrayOf(withAlpha(blendAccent, 205), Color.rgb(32, 6, 8), Color.rgb(6, 6, 10)),
+                floatArrayOf(0f, 0.50f, 1f),
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRect(frameRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = radial })
+
+            // Subtle cinematic rotating geometric arcs
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = maxOf(1.5f, minDim * 0.004f)
+                color = withAlpha(Color.WHITE, 42)
+            }
+            val rBase = min(frameRect.width(), frameRect.height()) * (0.28f + 0.05f * p)
+            canvas.drawCircle(frameRect.centerX(), frameRect.centerY(), rBase, ringPaint)
+            ringPaint.color = withAlpha(blendAccent, 110)
+            canvas.drawCircle(frameRect.centerX(), frameRect.centerY(), rBase * 1.42f, ringPaint)
+
+            // Floating ember dust particles
+            val emberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            for (i in 0 until 14) {
+                val ph = (p + i * 0.17f + sceneNumber * 0.09f) % 1f
+                val ex = frameRect.left + frameRect.width() * (((i * 0.23f + 0.11f) % 0.88f) + 0.04f * sin(ph * 2f * PI).toFloat())
+                val ey = frameRect.bottom - frameRect.height() * ph
+                val er = maxOf(1.5f, minDim * (0.004f + (i % 3) * 0.0022f))
+                emberPaint.color = if (i % 3 == 0) withAlpha(Color.WHITE, 125) else withAlpha(blendAccent, 150)
+                canvas.drawCircle(ex, ey, er, emberPaint)
+            }
+
+            // Bold kinetic focal word inside frame when playing clip-free motion graphics
+            val focal = animatedWords(scene.motionHeadline.trim(), p)
+            if (focal.isNotBlank()) {
+                val maxFocalW = (frameRect.width() * 0.82f).toInt().coerceAtLeast(80)
+                val focalPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(242, 248, 248, 248)
+                    textSize = minDim * 0.070f
+                    typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                    setShadowLayer(minDim * 0.018f, 0f, minDim * 0.004f, Color.argb(210, 0, 0, 0))
+                }
+                val focalLayout = StaticLayout.Builder.obtain(focal, 0, focal.length, focalPaint, maxFocalW)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.08f)
+                    .setMaxLines(3)
+                    .build()
+                canvas.save()
+                canvas.translate(
+                    frameRect.centerX() - maxFocalW / 2f,
+                    frameRect.centerY() - focalLayout.height / 2f,
+                )
+                focalLayout.draw(canvas)
+                canvas.restore()
+            }
         }
 
         // Inner dark edge vignette for film look

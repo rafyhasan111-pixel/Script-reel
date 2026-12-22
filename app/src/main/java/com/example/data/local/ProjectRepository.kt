@@ -3,6 +3,7 @@ package com.example.data.local
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.CreationMode
 import com.example.data.model.MotionTemplate
+import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
 import com.example.data.model.SceneVisualType
@@ -71,6 +72,7 @@ class ProjectRepository(private val dao: ScriptReelDao) {
                 beatRoleName = scene.beatRole.name,
                 energyLevel = scene.energyLevel.coerceIn(1, 10),
                 visualReason = scene.visualReason,
+                psychologyAnimationName = scene.psychologyAnimation.name,
             )
         }
         dao.saveProjectWithScenes(projectEntity, sceneEntities)
@@ -138,6 +140,8 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
                     .getOrDefault(SceneBeatRole.BUILDUP),
                 energyLevel = entity.energyLevel.coerceIn(1, 10),
                 visualReason = entity.visualReason,
+                psychologyAnimation = runCatching { PsychologyAnimationType.valueOf(entity.psychologyAnimationName) }
+                    .getOrDefault(PsychologyAnimationType.NONE),
             )
         },
     )

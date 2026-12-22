@@ -76,6 +76,7 @@ data class SceneEntity(
     val beatRoleName: String = "BUILDUP",
     val energyLevel: Int = 5,
     val visualReason: String = "",
+    val psychologyAnimationName: String = "NONE",
 )
 
 data class ProjectWithScenes(
@@ -126,7 +127,7 @@ interface ScriptReelDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -192,6 +193,14 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN psychologyAnimationName TEXT NOT NULL DEFAULT 'NONE'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -199,7 +208,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                     ScriptReelDatabase::class.java,
                     "scriptreel.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

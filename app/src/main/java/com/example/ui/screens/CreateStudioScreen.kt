@@ -139,6 +139,7 @@ fun CreateStudioScreen(
 
     val wordCount = scriptText.trim().split(Regex("\\s+")).count { it.isNotBlank() }
     val estSeconds = (wordCount * 0.45f / speechRate).toInt().coerceAtLeast(if (wordCount > 0) 4 else 0)
+    val estLabel = if (estSeconds > 0) formatDurationSeconds(estSeconds) else "0s"
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -336,7 +337,7 @@ fun CreateStudioScreen(
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text(
-                                        text = "Voice + Real Clips",
+                                        text = "No Clips • Auto",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -381,7 +382,7 @@ fun CreateStudioScreen(
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text(
-                                        text = formatDurationSeconds(targetDurationSeconds),
+                                        text = if (targetDurationSeconds <= 0) "Auto • Script" else formatDurationSeconds(targetDurationSeconds),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -407,34 +408,42 @@ fun CreateStudioScreen(
                                     )
                                 }
                             }
-                            Column {
-                                Slider(
-                                    value = targetDurationSeconds.toFloat(),
-                                    onValueChange = { viewModel.setCustomDurationSeconds(it.toInt()) },
-                                    valueRange = 15f..300f,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("duration_slider"),
+                            if (targetDurationSeconds <= 0) {
+                                Text(
+                                    text = "Video duration will automatically match the exact spoken length of your generated script.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "15s",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            } else {
+                                Column {
+                                    Slider(
+                                        value = targetDurationSeconds.coerceIn(15, 300).toFloat(),
+                                        onValueChange = { viewModel.setCustomDurationSeconds(it.toInt()) },
+                                        valueRange = 15f..300f,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("duration_slider"),
                                     )
-                                    Text(
-                                        text = "Custom length up to 5 min",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = "5m",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "15s",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = "Custom length up to 5 min",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = "5m",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
 
@@ -529,7 +538,7 @@ fun CreateStudioScreen(
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text(
-                                        text = "$wordCount words • ~${estSeconds}s",
+                                        text = "$wordCount words • ~$estLabel",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -602,7 +611,7 @@ fun CreateStudioScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    text = "Leave empty to auto-fetch real clips matching each voice line.",
+                                    text = "Optional: leave empty for auto AI Art or pure motion graphics with zero stock clips.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -725,7 +734,9 @@ fun CreateStudioScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             VisualSourceMode.entries.forEach { source ->
@@ -744,17 +755,16 @@ fun CreateStudioScreen(
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("visual_source_${source.name}"),
+                                    modifier = Modifier.testTag("visual_source_${source.name}"),
                                 )
                             }
                         }
                         Text(
                             text = when (visualSourceMode) {
-                                VisualSourceMode.SMART_MIX -> "AI Director decides per line: picks bespoke AI Art for hooks/emotions/metaphors and Real Clips for proof/real-world beats."
-                                VisualSourceMode.AI_ART -> "Generates custom dark editorial / cinematic art per beat (auto-falls back to real clips if needed)."
-                                VisualSourceMode.REAL_CLIPS -> "Searches and stitches unique real stock video clips & footage per beat."
+                                VisualSourceMode.AI_ART -> "Zero stock clips: generates custom dark editorial AI art per beat (uses rich animated motion graphics if offline)."
+                                VisualSourceMode.MOTION_ONLY -> "Zero clips & instant build: pure animated dark/kinetic motion graphics synced strictly to your script."
+                                VisualSourceMode.SMART_MIX -> "AI Director mixes bespoke AI Art with optional web stock footage per beat."
+                                VisualSourceMode.REAL_CLIPS -> "Optional: searches web stock clips instead of AI artwork."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

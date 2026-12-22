@@ -2,8 +2,10 @@ package com.example.data.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.media.PsychologyAnimations
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.MotionTemplate
+import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
 import com.example.data.model.SceneVisualType
@@ -131,6 +133,10 @@ class StoryboardGenerator {
                         "visualReason" to Schema.string(
                             description = "Very short 4 to 8 word rationale for why this visual fits this exact spoken line (e.g., 'Metaphor for mental manipulation', 'Real crowd grounds the claim', 'Scroll-stopping opening silhouette')"
                         ),
+                        "psychologyAnimation" to Schema.enumeration(
+                            values = PsychologyAnimationType.entries.map { it.name },
+                            description = "Psychological motion graphic overlay for psychological/mindset lines: HYPNOTIC_SPIRAL (mind games/labeling/confusion/brainwashing), WATCHING_EYE (warning/observation/attention/danger), PUPPET_STRINGS (control/manipulation/power/obedience), DUAL_MASK (fake persona/ego/hidden identity/two-faced), MIND_MAZE (doubt/overthinking/fear/trap/anxiety), HEARTBEAT_PULSE (shock/truth reveal/anger/stress/urgency), SHATTERED_MIRROR (broken confidence/trauma/loneliness/hurt), or NONE for neutral scenes"
+                        ),
                     ),
                 ),
             ),
@@ -186,6 +192,7 @@ class StoryboardGenerator {
                 "- Vary the pacing with energyLevel (1-10) and beatRole (HOOK, BUILDUP, TENSION, PROOF, CLIMAX, OUTRO): open with energy 8-10 HOOK (~2.5-3.5s), alternate tension & grounded proof in the middle, peak at CLIMAX, and land cleanly at OUTRO.\n" +
                 "- NEVER repeat the same clipSearchQuery across consecutive beats. Always use short, literal, widely filmed 1-2 word English nouns for clipSearchQuery/fallbackClipQuery even when narration is Bengali, Hindi, or mixed Bangla-English.\n" +
                 "- Write a concise 4-8 word visualReason explaining why your chosen visual matches that exact line.\n" +
+                "- Whenever a spoken line talks about psychology, mind games, manipulation, ego, masks, doubt, fear, confidence, warnings, power, or shocking truths (in Bengali, Banglish, or English), assign the matching psychologyAnimation motif; otherwise use NONE.\n" +
                 "- Write natural, documentary-grade voiceover narration in authentic Bengali (bn-BD) when requested in Bengali/Banglish, crisp English (en-US) when requested in English, and preserve mixed bilingual words smoothly."
         )
     }
@@ -379,8 +386,11 @@ class StoryboardGenerator {
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
-        val safeSeconds = targetSeconds.coerceIn(15, 300)
-        val sceneCount = if (visualStyle.isDarkFramed) {
+        val isAutoLength = targetSeconds <= 0
+        val safeSeconds = if (isAutoLength) 0 else targetSeconds.coerceIn(15, 300)
+        val sceneCount = if (isAutoLength) {
+            if (visualStyle.isDarkFramed) "6 to 14" else "5 to 12"
+        } else if (visualStyle.isDarkFramed) {
             when {
                 safeSeconds <= 20 -> "5 to 7"
                 safeSeconds <= 45 -> "8 to 12"
@@ -398,13 +408,17 @@ class StoryboardGenerator {
                 else -> "22 to 28"
             }
         }
-        val approxTotalWords = (safeSeconds * 2.3f).toInt()
+        val approxTotalWords = if (isAutoLength) 0 else (safeSeconds * 2.3f).toInt()
         val prompt = buildString {
             appendLine("The user gave a video topic/prompt:")
             appendLine("\"${topicPrompt.trim()}\"")
             appendLine()
             appendLine("Task:")
-            appendLine("1. Write an engaging, high-retention voiceover script lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
+            if (isAutoLength) {
+                appendLine("1. Write a complete, gripping, natural voiceover script in a ${toneStyle.instruction} style. Let the topic naturally decide the exact script length (no artificial padding or abrupt cutting — typically 40s to 110s when spoken).")
+            } else {
+                appendLine("1. Write an engaging, high-retention voiceover script lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
+            }
             if (voiceLanguage == VoiceLanguageOption.BENGALI_BD) {
                 appendLine("   Write narrationText, motionHeadline, and captionSubtitle in natural, expressive Bangladeshi Bengali (bn-BD). Natural English technical terms are okay where appropriate.")
             } else if (voiceLanguage == VoiceLanguageOption.ENGLISH_US) {
@@ -532,17 +546,33 @@ class StoryboardGenerator {
                 )
 
                 val accentHex = parseHexColor(obj.optString("accentHex"), visualStyle.primaryHex)
-                val estimatedMs = if (visualStyle.isDarkFramed) {
-                    obj.optLong("estimatedDurationMs", 3400L).coerceIn(2200L, 12000L)
+                val beatNarration = obj.optString("narrationText").trim()
+                val beatWords = beatNarration.split(Regex("\\s+")).count { it.isNotBlank() }
+                val naturalMs = if (beatWords > 0) {
+                    ((beatWords / 2.25f) * 1000L).toLong().coerceIn(2200L, 25000L)
                 } else {
-                    obj.optLong("estimatedDurationMs", 5200L).coerceIn(2600L, 25000L)
+                    if (visualStyle.isDarkFramed) 3400L else 5200L
                 }
+                val estimatedMs = obj.optLong("estimatedDurationMs", naturalMs)
+                    .takeIf { it > 1500L }
+                    ?.coerceIn(2000L, 25000L)
+                    ?: naturalMs
+
+                val beatHeadline = obj.optString("motionHeadline").trim()
+                val rawPsychAnim = runCatching {
+                    PsychologyAnimationType.valueOf(obj.optString("psychologyAnimation", "NONE"))
+                }.getOrDefault(PsychologyAnimationType.NONE)
+                val resolvedPsychAnim = PsychologyAnimations.resolveForScene(
+                    assigned = rawPsychAnim,
+                    narrationText = beatNarration,
+                    headline = beatHeadline,
+                )
 
                 add(
                     SceneItem(
                         sceneIndex = i,
-                        narrationText = obj.optString("narrationText").trim(),
-                        motionHeadline = obj.optString("motionHeadline").trim(),
+                        narrationText = beatNarration,
+                        motionHeadline = beatHeadline,
                         captionSubtitle = obj.optString("captionSubtitle").trim(),
                         motionTemplate = template,
                         transitionType = transition,
@@ -555,6 +585,7 @@ class StoryboardGenerator {
                         beatRole = beatRole,
                         energyLevel = energyLevel,
                         visualReason = visualReason,
+                        psychologyAnimation = resolvedPsychAnim,
                     )
                 )
             }

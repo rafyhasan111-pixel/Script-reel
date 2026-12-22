@@ -93,8 +93,10 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.media.DarkAmbientAudioBed
 import com.example.data.media.MotionGraphicsRenderer
+import com.example.data.media.PsychologyAnimations
 import com.example.data.model.CustomVoiceMode
 import com.example.data.model.MotionTemplate
+import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
 import com.example.data.model.VideoProject
@@ -418,8 +420,7 @@ fun VideoPreviewScreen(
                                             globalProgress = globalProgress,
                                             sceneNumber = computedSceneIdx,
                                             totalScenes = scenes.size,
-                                            isRealClipsFocus = currentProject.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS ||
-                                                !activeScene.clipLocalPath.isNullOrBlank() ||
+                                            isRealClipsFocus = !activeScene.clipLocalPath.isNullOrBlank() ||
                                                 !activeScene.userPickedUri.isNullOrBlank(),
                                             headerTitle = currentProject.title,
                                             headerSubtitle = currentProject.headerSubtitle,
@@ -556,7 +557,7 @@ fun VideoPreviewScreen(
                 scene = targetScene,
                 clipSearchState = clipSearchState,
                 isUpdating = isSceneUpdating,
-                onSaveDetails = { headline, sub, narration, template, transition ->
+                onSaveDetails = { headline, sub, narration, template, transition, psychAnim ->
                     viewModel.updateSceneDetails(
                         project = currentProject,
                         sceneId = targetScene.id,
@@ -565,6 +566,7 @@ fun VideoPreviewScreen(
                         narration = narration,
                         motionTemplate = template,
                         transitionType = transition,
+                        psychologyAnimation = psychAnim,
                     )
                 },
                 onSearchClips = { query -> viewModel.searchClipsForScene(query) },
@@ -785,6 +787,27 @@ private fun SceneTimelineCard(
                     )
                 }
 
+                val resolvedPsychAnim = remember(scene.psychologyAnimation, scene.narrationText, scene.motionHeadline) {
+                    PsychologyAnimations.resolveForScene(
+                        assigned = scene.psychologyAnimation,
+                        narrationText = scene.narrationText,
+                        headline = scene.motionHeadline,
+                    )
+                }
+                if (resolvedPsychAnim != PsychologyAnimationType.NONE) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(6.dp),
+                    ) {
+                        Text(
+                            text = resolvedPsychAnim.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
                 Text(
                     text = scene.motionHeadline,
                     style = MaterialTheme.typography.titleMedium,
@@ -829,7 +852,7 @@ private fun SceneEditorSheetContent(
     scene: SceneItem,
     clipSearchState: ClipSearchState,
     isUpdating: Boolean,
-    onSaveDetails: (String, String, String, MotionTemplate, TransitionType) -> Unit,
+    onSaveDetails: (String, String, String, MotionTemplate, TransitionType, PsychologyAnimationType) -> Unit,
     onSearchClips: (String) -> Unit,
     onSelectClipCandidate: (com.example.data.model.ClipCandidate) -> Unit,
     onPickUserMedia: (android.net.Uri) -> Unit,
@@ -842,6 +865,15 @@ private fun SceneEditorSheetContent(
     var narration by remember(scene.id) { mutableStateOf(scene.narrationText) }
     var motionTemplate by remember(scene.id) { mutableStateOf(scene.motionTemplate) }
     var transitionType by remember(scene.id) { mutableStateOf(scene.transitionType) }
+    var psychAnimation by remember(scene.id) {
+        mutableStateOf(
+            PsychologyAnimations.resolveForScene(
+                assigned = scene.psychologyAnimation,
+                narrationText = scene.narrationText,
+                headline = scene.motionHeadline,
+            )
+        )
+    }
     var clipQuery by remember(scene.id) { mutableStateOf(scene.clipSearchQuery) }
 
     val singleMediaPicker = rememberLauncherForActivityResult(
@@ -934,9 +966,26 @@ private fun SceneEditorSheetContent(
             }
         }
 
+        Text("Psych Animation", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PsychologyAnimationType.entries.forEach { anim ->
+                FilterChip(
+                    selected = anim == psychAnimation,
+                    onClick = { psychAnimation = anim },
+                    label = { Text(anim.label) },
+                    modifier = Modifier.testTag("psych_anim_chip_${anim.name.lowercase()}"),
+                )
+            }
+        }
+
         Button(
             onClick = {
-                onSaveDetails(headline, subtitle, narration, motionTemplate, transitionType)
+                onSaveDetails(headline, subtitle, narration, motionTemplate, transitionType, psychAnimation)
                 onClose()
             },
             enabled = !isUpdating,

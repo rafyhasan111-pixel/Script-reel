@@ -12,6 +12,7 @@ enum class VideoDurationTarget(
     val targetSeconds: Int,
     val sceneCountRange: String,
 ) {
+    AUTO_SCRIPT("Auto", 0, "natural"),
     SHORT_15("15s", 15, "3 to 4"),
     REEL_30("30s", 30, "5 to 6"),
     MINUTE_1("1m", 60, "8 to 10"),
@@ -217,9 +218,10 @@ enum class VisualStyle(
 }
 
 enum class VisualSourceMode(val label: String, val subtitle: String) {
-    SMART_MIX("Auto AI", "Smartly picks AI Art or Real Clip per beat"),
-    AI_ART("AI Art", "Surreal / dark editorial art"),
-    REAL_CLIPS("Real Clips", "Stock video footage"),
+    AI_ART("AI Art", "Bespoke AI scenes + motion (no clips)"),
+    MOTION_ONLY("No Clips", "Pure animated motion graphics only"),
+    SMART_MIX("Auto Mix", "AI Art + optional web clips"),
+    REAL_CLIPS("Web Clips", "Optional stock footage"),
 }
 
 enum class SceneVisualType(val label: String) {
@@ -234,6 +236,17 @@ enum class SceneBeatRole(val label: String) {
     PROOF("Proof"),
     CLIMAX("Climax"),
     OUTRO("Outro"),
+}
+
+enum class PsychologyAnimationType(val label: String) {
+    NONE("None"),
+    HYPNOTIC_SPIRAL("Mind Spiral"),
+    WATCHING_EYE("Watching Eye"),
+    PUPPET_STRINGS("Puppet Control"),
+    DUAL_MASK("Dual Mask"),
+    MIND_MAZE("Mind Maze"),
+    HEARTBEAT_PULSE("Tension Pulse"),
+    SHATTERED_MIRROR("Broken Mirror"),
 }
 
 enum class MotionTemplate(val label: String) {
@@ -291,6 +304,7 @@ data class SceneItem(
     val beatRole: SceneBeatRole = SceneBeatRole.BUILDUP,
     val energyLevel: Int = 5,
     val visualReason: String = "",
+    val psychologyAnimation: PsychologyAnimationType = PsychologyAnimationType.NONE,
 )
 
 data class VideoProject(

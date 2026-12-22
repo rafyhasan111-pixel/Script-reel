@@ -5,8 +5,8 @@
     <string name="studio_tagline">Script to Motion Video &amp; Voiceover</string>
     <string name="script_input_hint">Paste or write your video script in English, বাংলা, or any language…</string>
     <string name="prompt_input_hint">Describe your video topic or prompt (e.g., \"Deep ocean mysteries\" or \"বর্ষার বিকেল\")…</string>
-    <string name="generate_video_cta">Generate Motion Video</string>
-    <string name="generate_voice_clips_cta">Generate Voice &amp; Real Clips</string>
+    <string name="generate_video_cta">Generate Auto Video</string>
+    <string name="generate_voice_clips_cta">Generate Auto Video</string>
     <string name="export_mp4_cta">Export MP4</string>
     <string name="share_video_cta">Share Video</string>
     <string name="save_gallery_cta">Save to Gallery</string>
