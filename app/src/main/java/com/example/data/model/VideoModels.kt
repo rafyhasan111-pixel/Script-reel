@@ -206,11 +206,20 @@ enum class VisualStyle(
     val primaryHex: Long,
     val secondaryHex: Long,
     val bgHex: Long,
+    val isDarkFramed: Boolean = false,
 ) {
+    DARK_BOX_EDITION("Dark Box", 0xFFD92B2B, 0xFFF0F0F0, 0xFF000000, isDarkFramed = true),
+    DARK_VIRAL_FRAME("Viral Frame", 0xFFE5322D, 0xFFFFFFFF, 0xFF000000, isDarkFramed = true),
     KINETIC_NEON("Kinetic Neon", 0xFFFF6B4A, 0xFF22D3EE, 0xFF0B0E14),
     EDITORIAL_LUXE("Editorial Luxe", 0xFFFBBF24, 0xFFF8FAFC, 0xFF141218),
     CYBER_WAVE("Cyber Wave", 0xFF38BDF8, 0xFFA855F7, 0xFF080D1A),
     EMERALD_PULSE("Emerald Pulse", 0xFF34D399, 0xFFFBBF24, 0xFF071612),
+}
+
+enum class VisualSourceMode(val label: String, val subtitle: String) {
+    AI_ART("AI Art", "Surreal / dark editorial art"),
+    REAL_CLIPS("Real Clips", "Stock video footage"),
+    SMART_MIX("Smart Mix", "AI art + real clips"),
 }
 
 enum class MotionTemplate(val label: String) {
@@ -219,6 +228,7 @@ enum class MotionTemplate(val label: String) {
     SPOTLIGHT_CARD("Spotlight Card"),
     DATA_PULSE_BARS("Waveform Pulse"),
     CINEMATIC_CAPTION("Cinema Frame"),
+    DARK_VIRAL_FRAME("Viral Box"),
 }
 
 enum class TransitionType(val label: String) {
@@ -268,6 +278,7 @@ data class SceneItem(
 data class VideoProject(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
+    val headerSubtitle: String = "",
     val script: String,
     val creationMode: CreationMode = CreationMode.SCRIPT_TO_MOTION,
     val aspectRatio: AspectRatioOption,
@@ -279,6 +290,8 @@ data class VideoProject(
     val detectedLocaleTag: String = "en-US",
     val customVoiceAudioPath: String? = null,
     val customVoiceMode: CustomVoiceMode = CustomVoiceMode.MATCH_VOICE_STYLE,
+    val showCaptions: Boolean = true,
+    val enableAmbientMusic: Boolean = false,
     val scenes: List<SceneItem> = emptyList(),
     val exportedMp4Path: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
@@ -290,6 +303,10 @@ data class ScriptPreset(
     val style: VisualStyle,
     val ratio: AspectRatioOption,
     val script: String,
+    val visualSource: VisualSourceMode = VisualSourceMode.REAL_CLIPS,
+    val preferredPersona: VoicePersona? = null,
+    val showCaptions: Boolean = true,
+    val enableAmbientMusic: Boolean = false,
 )
 
 data class PromptPreset(
@@ -299,4 +316,9 @@ data class PromptPreset(
     val duration: VideoDurationTarget,
     val ratio: AspectRatioOption,
     val prompt: String,
+    val style: VisualStyle = VisualStyle.KINETIC_NEON,
+    val visualSource: VisualSourceMode = VisualSourceMode.REAL_CLIPS,
+    val preferredPersona: VoicePersona? = null,
+    val showCaptions: Boolean = true,
+    val enableAmbientMusic: Boolean = false,
 )

@@ -168,6 +168,9 @@ class Mp4Exporter(
                         sceneNumber = activeSceneIdx,
                         totalScenes = scenes.size,
                         isRealClipsFocus = isRealClipsFocus,
+                        headerTitle = project.title,
+                        headerSubtitle = project.headerSubtitle,
+                        showCaptions = project.showCaptions,
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
@@ -224,13 +227,31 @@ class Mp4Exporter(
                 val copyLen = minOf(decoded.size, output.size)
                 if (copyLen > 0) {
                     System.arraycopy(decoded, 0, output, 0, copyLen)
+                    if (project.enableAmbientMusic) {
+                        var tMs = 0L
+                        val cuts = project.scenes.map { s ->
+                            val start = tMs
+                            tMs += s.durationMs
+                            start
+                        }
+                        DarkAmbientAudioBed.mixIntoPcm16(
+                            voicePcm = output,
+                            sampleRate = sampleRate,
+                            sceneCutTimesMs = cuts,
+                            ambientGain = 0.15f,
+                        )
+                    }
                     return output
                 }
             }
         }
 
         var cursorSamples = 0
+        val sceneCutTimesMs = mutableListOf<Long>()
+        var elapsedMs = 0L
         for (scene in project.scenes) {
+            sceneCutTimesMs.add(elapsedMs)
+            elapsedMs += scene.durationMs
             val sceneSampleCount = ((scene.durationMs * sampleRate) / 1000L).toInt()
             val wavFile = scene.voiceoverWavPath?.let { File(it) }
             if (wavFile != null && wavFile.exists()) {
@@ -242,6 +263,14 @@ class Mp4Exporter(
             }
             cursorSamples += sceneSampleCount
             if (cursorSamples >= output.size) break
+        }
+        if (project.enableAmbientMusic) {
+            DarkAmbientAudioBed.mixIntoPcm16(
+                voicePcm = output,
+                sampleRate = sampleRate,
+                sceneCutTimesMs = sceneCutTimesMs,
+                ambientGain = 0.16f,
+            )
         }
         return output
     }

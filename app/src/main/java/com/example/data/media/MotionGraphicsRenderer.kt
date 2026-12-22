@@ -36,12 +36,32 @@ object MotionGraphicsRenderer {
         sceneNumber: Int,
         totalScenes: Int,
         isRealClipsFocus: Boolean = false,
+        headerTitle: String = "",
+        headerSubtitle: String = "",
+        showCaptions: Boolean = true,
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
         val p = sceneProgress.coerceIn(0f, 1f)
+        if (visualStyle.isDarkFramed) {
+            drawDarkFramedViralScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                visualStyle = visualStyle,
+                frames = frames,
+                p = p,
+                sceneNumber = sceneNumber,
+                headerTitle = headerTitle,
+                headerSubtitle = headerSubtitle,
+                showCaptions = showCaptions,
+            )
+            return
+        }
+
         val accentColor = scene.accentHex.toInt()
         val secondaryColor = visualStyle.secondaryHex.toInt()
         val bgColor = visualStyle.bgHex.toInt()
@@ -95,7 +115,7 @@ object MotionGraphicsRenderer {
             MotionTemplate.DATA_PULSE_BARS ->
                 drawWaveformPulseTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
 
-            MotionTemplate.CINEMATIC_CAPTION ->
+            MotionTemplate.CINEMATIC_CAPTION, MotionTemplate.DARK_VIRAL_FRAME ->
                 drawCinemaFrameTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
         }
 
@@ -106,6 +126,405 @@ object MotionGraphicsRenderer {
         if (isRealClipsFocus) {
             drawDocumentaryCutBadge(canvas, w, h, accentColor, sceneNumber, totalScenes)
         }
+    }
+
+    /**
+     * Renders pure-black viral shorts/reels aesthetics:
+     * - DARK_BOX_EDITION: Bold red uppercase title + small white Bengali subtitle + square distressed white-bordered frame
+     * - DARK_VIRAL_FRAME: Bold white title with crimson red trailing number/word + rounded-corner dark-vignette window
+     */
+    private fun drawDarkFramedViralScene(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        visualStyle: VisualStyle,
+        frames: List<Bitmap>,
+        p: Float,
+        sceneNumber: Int,
+        headerTitle: String,
+        headerSubtitle: String,
+        showCaptions: Boolean,
+    ) {
+        val minDim = min(w, h)
+        val isBoxStyle = visualStyle == VisualStyle.DARK_BOX_EDITION
+        val crimson = visualStyle.primaryHex.toInt()
+        val isPortrait = h >= w * 1.15f
+
+        // 1. Pure pitch-black background canvas
+        canvas.drawColor(Color.BLACK)
+
+        // 2. Compute centered framed window geometry
+        val frameW = if (isPortrait) w * 0.90f else w * 0.56f
+        val frameH = if (isBoxStyle) {
+            if (isPortrait) frameW * 0.96f else h * 0.64f
+        } else {
+            if (isPortrait) frameW * 0.66f else h * 0.60f
+        }
+        val frameTop = if (isPortrait) {
+            (h - frameH) * 0.50f
+        } else {
+            (h - frameH) * 0.56f
+        }
+        val frameRect = RectF(
+            (w - frameW) / 2f,
+            frameTop,
+            (w + frameW) / 2f,
+            frameTop + frameH,
+        )
+
+        // 3. Draw framed visual with clipping + Ken Burns motion + dip-to-black cut fade
+        val cornerRadius = if (isBoxStyle) 2f else minDim * 0.048f
+        val clipPath = Path().apply {
+            addRoundRect(frameRect, cornerRadius, cornerRadius, Path.Direction.CW)
+        }
+
+        // Smooth dip-to-black fade (fast dramatic cuts matching reference videos)
+        val fadeIn = (p / 0.11f).coerceIn(0f, 1f)
+        val fadeOut = ((1f - p) / 0.11f).coerceIn(0f, 1f)
+        val cutVisibility = min(fadeIn, fadeOut)
+        val blackVeilAlpha = ((1f - easeOutCubic(cutVisibility)) * 255f).toInt().coerceIn(0, 255)
+
+        canvas.save()
+        canvas.clipPath(clipPath)
+
+        if (frames.isNotEmpty()) {
+            val frameIdx = if (frames.size > 1) {
+                (p * frames.size).toInt().coerceIn(0, frames.size - 1)
+            } else {
+                0
+            }
+            drawKenBurnsInRect(
+                canvas = canvas,
+                rect = frameRect,
+                bmp = frames[frameIdx],
+                progress = if (frames.size > 1) p * 0.55f else p,
+                sceneIndex = sceneNumber,
+            )
+        } else {
+            // Dramatic red/black moody placeholder gradient when no frame decoded
+            val radial = RadialGradient(
+                frameRect.centerX(),
+                frameRect.centerY() * 0.96f,
+                maxOf(frameRect.width(), frameRect.height()) * 0.72f,
+                intArrayOf(withAlpha(crimson, 190), Color.rgb(34, 4, 4), Color.BLACK),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(frameRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = radial })
+        }
+
+        // Inner dark edge vignette for film look
+        val vignette = RadialGradient(
+            frameRect.centerX(),
+            frameRect.centerY(),
+            maxOf(frameRect.width(), frameRect.height()) * 0.72f,
+            intArrayOf(Color.TRANSPARENT, Color.argb(if (isBoxStyle) 48 else 95, 0, 0, 0), Color.argb(190, 0, 0, 0)),
+            floatArrayOf(0.45f, 0.80f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(frameRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = vignette })
+
+        // Subtle organic paper/film grain inside Dark Box style
+        if (isBoxStyle) {
+            drawSubtleFilmGrain(canvas, frameRect, p, sceneNumber)
+        }
+
+        // Dip-to-black overlay during cuts
+        if (blackVeilAlpha > 0) {
+            canvas.drawRect(frameRect, Paint().apply { color = Color.argb(blackVeilAlpha, 0, 0, 0) })
+        }
+
+        canvas.restore()
+
+        // 4. Outer frame border for Dark Box style (crisp distressed thin white rectangular frame)
+        if (isBoxStyle) {
+            drawDistressedWhiteBorder(canvas, frameRect, minDim, sceneNumber)
+        }
+
+        // 5. Persistent rock-steady top header text
+        val effectiveTitle = headerTitle.trim().ifBlank { scene.motionHeadline.trim() }
+        if (isBoxStyle) {
+            drawDarkBoxHeader(
+                canvas = canvas,
+                w = w,
+                frameTop = frameRect.top,
+                minDim = minDim,
+                title = effectiveTitle.uppercase(),
+                subtitle = headerSubtitle.trim(),
+                accentRed = crimson,
+            )
+        } else {
+            drawViralFrameHeader(
+                canvas = canvas,
+                w = w,
+                frameTop = frameRect.top,
+                minDim = minDim,
+                title = effectiveTitle,
+                subtitle = headerSubtitle.trim(),
+                accentRed = crimson,
+            )
+        }
+
+        // 6. Optional minimal caption below the frame (OFF by default to stay clean like reference videos)
+        if (showCaptions && scene.captionSubtitle.isNotBlank()) {
+            val captionTop = frameRect.bottom + minDim * 0.055f
+            if (captionTop + minDim * 0.08f < h) {
+                drawMinimalDarkCaption(
+                    canvas = canvas,
+                    w = w,
+                    topY = captionTop,
+                    minDim = minDim,
+                    subtitle = scene.captionSubtitle,
+                    accent = crimson,
+                    p = p,
+                )
+            }
+        }
+    }
+
+    private fun drawKenBurnsInRect(
+        canvas: Canvas,
+        rect: RectF,
+        bmp: Bitmap,
+        progress: Float,
+        sceneIndex: Int,
+    ) {
+        val bw = bmp.width.toFloat().coerceAtLeast(1f)
+        val bh = bmp.height.toFloat().coerceAtLeast(1f)
+        val baseScale = maxOf(rect.width() / bw, rect.height() / bh)
+        val zoom = if (sceneIndex % 2 == 0) {
+            1.02f + 0.09f * progress
+        } else {
+            1.11f - 0.09f * progress
+        }
+        val scale = baseScale * zoom
+        val scaledW = bw * scale
+        val scaledH = bh * scale
+        val panX = ((sceneIndex % 3) - 1) * (scaledW - rect.width()) * 0.22f * progress
+        val left = rect.centerX() - scaledW / 2f + panX
+        val top = rect.centerY() - scaledH / 2f
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        canvas.drawBitmap(bmp, null, RectF(left, top, left + scaledW, top + scaledH), paint)
+    }
+
+    private fun drawDarkBoxHeader(
+        canvas: Canvas,
+        w: Float,
+        frameTop: Float,
+        minDim: Float,
+        title: String,
+        subtitle: String,
+        accentRed: Int,
+    ) {
+        if (title.isBlank()) return
+        val maxW = (w * 0.88f).toInt().coerceAtLeast(100)
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentRed
+            textSize = minDim * 0.088f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            letterSpacing = 0.02f
+            setShadowLayer(minDim * 0.018f, 0f, minDim * 0.004f, Color.argb(140, 217, 43, 43))
+        }
+        val titleLayout = StaticLayout.Builder.obtain(title, 0, title.length, titlePaint, maxW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.02f)
+            .setMaxLines(2)
+            .build()
+
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(240, 244, 244, 244)
+            textSize = minDim * 0.036f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val subLayout = if (subtitle.isNotBlank()) {
+            StaticLayout.Builder.obtain(subtitle, 0, subtitle.length, subPaint, maxW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(1)
+                .build()
+        } else {
+            null
+        }
+
+        val gap = if (subLayout != null) minDim * 0.008f else 0f
+        val totalHeaderH = titleLayout.height + gap + (subLayout?.height ?: 0)
+        val startY = (frameTop - totalHeaderH - minDim * 0.055f).coerceAtLeast(minDim * 0.06f)
+
+        canvas.save()
+        canvas.translate((w - maxW) / 2f, startY)
+        titleLayout.draw(canvas)
+        if (subLayout != null) {
+            canvas.translate(0f, titleLayout.height + gap)
+            subLayout.draw(canvas)
+        }
+        canvas.restore()
+    }
+
+    private fun drawViralFrameHeader(
+        canvas: Canvas,
+        w: Float,
+        frameTop: Float,
+        minDim: Float,
+        title: String,
+        subtitle: String,
+        accentRed: Int,
+    ) {
+        if (title.isBlank()) return
+        val maxW = (w * 0.88f).toInt().coerceAtLeast(100)
+        val spannable = android.text.SpannableStringBuilder(title)
+
+        // Highlight trailing "/48" segment, trailing number, or last word in crimson red
+        val slashIdx = title.lastIndexOf('/')
+        val highlightStart = when {
+            slashIdx in 0 until title.lastIndex -> slashIdx + 1
+            else -> {
+                val lastSpace = title.trimEnd().lastIndexOf(' ')
+                if (lastSpace > 0) lastSpace + 1 else -1
+            }
+        }
+        if (highlightStart in 0 until title.length) {
+            spannable.setSpan(
+                android.text.style.ForegroundColorSpan(accentRed),
+                highlightStart,
+                title.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.074f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(minDim * 0.014f, 0f, minDim * 0.004f, Color.argb(180, 0, 0, 0))
+        }
+        val titleLayout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, titlePaint, maxW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.05f)
+            .setMaxLines(2)
+            .build()
+
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(200, 215, 218, 224)
+            textSize = minDim * 0.032f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+        val subLayout = if (subtitle.isNotBlank()) {
+            StaticLayout.Builder.obtain(subtitle, 0, subtitle.length, subPaint, maxW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(1)
+                .build()
+        } else {
+            null
+        }
+
+        val gap = if (subLayout != null) minDim * 0.008f else 0f
+        val totalHeaderH = titleLayout.height + gap + (subLayout?.height ?: 0)
+        val startY = (frameTop - totalHeaderH - minDim * 0.072f).coerceAtLeast(minDim * 0.06f)
+
+        canvas.save()
+        canvas.translate((w - maxW) / 2f, startY)
+        titleLayout.draw(canvas)
+        if (subLayout != null) {
+            canvas.translate(0f, titleLayout.height + gap)
+            subLayout.draw(canvas)
+        }
+        canvas.restore()
+    }
+
+    private fun drawDistressedWhiteBorder(
+        canvas: Canvas,
+        rect: RectF,
+        minDim: Float,
+        seed: Int,
+    ) {
+        val strokeW = maxOf(2.5f, minDim * 0.0085f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(242, 236, 236, 236)
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            strokeJoin = Paint.Join.MITER
+            pathEffect = android.graphics.DashPathEffect(
+                floatArrayOf(minDim * 0.055f, minDim * 0.006f, minDim * 0.024f, minDim * 0.004f),
+                (seed * 7f) % 23f,
+            )
+        }
+        val inset = strokeW * 0.5f
+        val outer = RectF(rect.left - inset, rect.top - inset, rect.right + inset, rect.bottom + inset)
+        canvas.drawRect(outer, paint)
+
+        // Crisp continuous inner hairline so the white frame stays solid & textured
+        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 245, 245, 245)
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(1.2f, strokeW * 0.42f)
+        }
+        canvas.drawRect(rect, innerPaint)
+    }
+
+    private fun drawSubtleFilmGrain(
+        canvas: Canvas,
+        rect: RectF,
+        p: Float,
+        seed: Int,
+    ) {
+        val tick = (p * 12f).toInt()
+        val paint = Paint().apply { style = Paint.Style.FILL }
+        var state = (seed + 1) * 73856093 xor (tick * 19349663)
+        for (i in 0 until 45) {
+            state = state * 1664525 + 1013904223
+            val rx = ((state ushr 16) and 0xFFFF) / 65535f
+            state = state * 1664525 + 1013904223
+            val ry = ((state ushr 16) and 0xFFFF) / 65535f
+            paint.color = if (i % 2 == 0) Color.argb(26, 255, 255, 255) else Color.argb(28, 0, 0, 0)
+            canvas.drawRect(
+                rect.left + rx * rect.width(),
+                rect.top + ry * rect.height(),
+                rect.left + rx * rect.width() + 2.2f,
+                rect.top + ry * rect.height() + 2.2f,
+                paint,
+            )
+        }
+    }
+
+    private fun drawMinimalDarkCaption(
+        canvas: Canvas,
+        w: Float,
+        topY: Float,
+        minDim: Float,
+        subtitle: String,
+        accent: Int,
+        p: Float,
+    ) {
+        val clean = subtitle.trim()
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return
+        val activeWordIdx = if (words.size > 1) {
+            (p * words.size * 0.96f).toInt().coerceIn(0, words.lastIndex)
+        } else 0
+        val display = if (words.size > 14) {
+            val start = (activeWordIdx - 6).coerceIn(0, (words.size - 12).coerceAtLeast(0))
+            val slice = words.subList(start, (start + 12).coerceAtMost(words.size))
+            buildHighlightedSpannable(slice, (activeWordIdx - start).coerceIn(0, slice.lastIndex), accent, 255)
+        } else {
+            buildHighlightedSpannable(words, activeWordIdx, accent, 255)
+        }
+
+        val maxTextW = (w * 0.86f).toInt().coerceAtLeast(80)
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.040f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(minDim * 0.008f, 0f, minDim * 0.002f, Color.BLACK)
+        }
+        val layout = StaticLayout.Builder.obtain(display, 0, display.length, textPaint, maxTextW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.15f)
+            .setMaxLines(2)
+            .build()
+        canvas.save()
+        canvas.translate((w - maxTextW) / 2f, topY)
+        layout.draw(canvas)
+        canvas.restore()
     }
 
     private fun applyEntryTransition(

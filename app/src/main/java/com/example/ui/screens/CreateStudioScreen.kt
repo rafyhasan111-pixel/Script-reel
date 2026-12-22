@@ -84,6 +84,7 @@ import com.example.R
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.CreationMode
 import com.example.data.model.VideoDurationTarget
+import com.example.data.model.VisualSourceMode
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoiceToneStyle
@@ -114,7 +115,9 @@ fun CreateStudioScreen(
     val isAnalyzingVoice by viewModel.isAnalyzingVoice.collectAsStateWithLifecycle()
     val previewingVoiceId by viewModel.previewingVoiceId.collectAsStateWithLifecycle()
     val voiceFeedbackMessage by viewModel.voiceFeedbackMessage.collectAsStateWithLifecycle()
-    val useAiVisuals by viewModel.useAiGeneratedVisuals.collectAsStateWithLifecycle()
+    val visualSourceMode by viewModel.visualSourceMode.collectAsStateWithLifecycle()
+    val showCaptions by viewModel.showCaptions.collectAsStateWithLifecycle()
+    val enableAmbientMusic by viewModel.enableAmbientMusic.collectAsStateWithLifecycle()
     val attachedClips by viewModel.attachedClipUris.collectAsStateWithLifecycle()
     val generationState by viewModel.generationState.collectAsStateWithLifecycle()
 
@@ -211,18 +214,18 @@ fun CreateStudioScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                                    "Prompt → Real Documentary"
+                                    "Text → Viral Dark Reel"
                                 } else {
-                                    "Script → Multi-Clip Doc"
+                                    "Script → Viral Frame Doc"
                                 },
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                             )
                             Text(
                                 text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                                    "Give any topic: AI writes the script, voices it in real Bangla/English, and stitches matching clips."
+                                    "Just enter a topic or text: AI builds the dark-framed art/clips, deep Bangla or English voice, and ambient music."
                                 } else {
-                                    "Paste any text: auto-cuts into fast documentary clips with real footage & Bangla/English voice."
+                                    "Paste any text: auto-cuts into crisp Dark Box, Viral Frame, or multi-clip documentary reels with voiceover."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFD2DBE8),
@@ -716,30 +719,93 @@ fun CreateStudioScreen(
                             }
                         }
 
-                        if (creationMode == CreationMode.SCRIPT_TO_MOTION) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "AI-Generated Scene Backdrops",
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Text(
-                                        text = "Off: matches real stock video clips & photography. On: synthesizes bespoke AI art per scene.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Switch(
-                                    checked = useAiVisuals,
-                                    onCheckedChange = viewModel::setUseAiGeneratedVisuals,
-                                    modifier = Modifier.testTag("ai_visuals_switch"),
+                        // Visual Source Selector (shared across Prompt & Script modes)
+                        Text(
+                            text = "Visuals Source",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            VisualSourceMode.entries.forEach { source ->
+                                val selected = source == visualSourceMode
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setVisualSourceMode(source) },
+                                    label = {
+                                        Text(
+                                            text = source.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("visual_source_${source.name}"),
                                 )
                             }
+                        }
+                        Text(
+                            text = when (visualSourceMode) {
+                                VisualSourceMode.AI_ART -> "Generates custom dark editorial / cinematic art per beat (auto-falls back to real clips if needed)."
+                                VisualSourceMode.REAL_CLIPS -> "Searches and stitches unique real stock video clips & footage per beat."
+                                VisualSourceMode.SMART_MIX -> "Blends bespoke AI art beats with matched real stock footage."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Dark Ambient Music",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = "Subtle suspense drone & low beat under the voiceover.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = enableAmbientMusic,
+                                onCheckedChange = viewModel::setEnableAmbientMusic,
+                                modifier = Modifier.testTag("ambient_music_switch"),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Show Bottom Captions",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = "Keep Off for ultra-clean Viral Box / Dark Frame look.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = showCaptions,
+                                onCheckedChange = viewModel::setShowCaptions,
+                                modifier = Modifier.testTag("captions_switch"),
+                            )
                         }
                     }
                 }

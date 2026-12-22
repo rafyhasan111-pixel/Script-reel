@@ -28,6 +28,7 @@ class ProjectRepository(private val dao: ScriptReelDao) {
         val projectEntity = ProjectEntity(
             id = project.id,
             title = project.title,
+            headerSubtitle = project.headerSubtitle,
             script = project.script,
             creationModeName = project.creationMode.name,
             aspectRatioName = project.aspectRatio.name,
@@ -39,6 +40,8 @@ class ProjectRepository(private val dao: ScriptReelDao) {
             detectedLocaleTag = project.detectedLocaleTag,
             customVoiceAudioPath = project.customVoiceAudioPath,
             customVoiceModeName = project.customVoiceMode.name,
+            showCaptions = project.showCaptions,
+            enableAmbientMusic = project.enableAmbientMusic,
             exportedMp4Path = project.exportedMp4Path,
             createdAtMs = project.createdAtMs,
         )
@@ -80,6 +83,7 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
     return VideoProject(
         id = project.id,
         title = project.title,
+        headerSubtitle = project.headerSubtitle,
         script = project.script,
         creationMode = runCatching { CreationMode.valueOf(project.creationModeName) }
             .getOrDefault(CreationMode.SCRIPT_TO_MOTION),
@@ -97,6 +101,8 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
         customVoiceAudioPath = project.customVoiceAudioPath,
         customVoiceMode = runCatching { CustomVoiceMode.valueOf(project.customVoiceModeName) }
             .getOrDefault(CustomVoiceMode.MATCH_VOICE_STYLE),
+        showCaptions = project.showCaptions,
+        enableAmbientMusic = project.enableAmbientMusic,
         exportedMp4Path = project.exportedMp4Path,
         createdAtMs = project.createdAtMs,
         scenes = scenes.sortedBy { it.sceneIndex }.map { entity ->

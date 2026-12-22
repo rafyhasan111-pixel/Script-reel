@@ -56,6 +56,7 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 
 data class StoryboardPlan(
     val title: String,
+    val headerSubtitle: String = "",
     val detectedLocaleTag: String,
     val assembledScript: String,
     val scenes: List<SceneItem>,
@@ -73,7 +74,8 @@ class StoryboardGenerator {
 
     private val storyboardSchema = Schema.obj(
         properties = mapOf(
-            "projectTitle" to Schema.string(description = "Short 2 to 5 word title for this video project"),
+            "projectTitle" to Schema.string(description = "Short punchy 2 to 4 word title for the video header (e.g., 'BE CLEVER', 'The Laws - 7/48', 'DARK FOCUS')"),
+            "headerSubtitle" to Schema.string(description = "Short 2 to 3 word subtitle directly under the title (if narration is Bengali and projectTitle is English, write Bengali like 'চালাক হও'; otherwise leave short or empty)"),
             "detectedLocaleTag" to Schema.string(
                 description = "BCP-47 locale tag of the script narration, such as en-US, bn-BD, or hi-IN"
             ),
@@ -305,9 +307,17 @@ class StoryboardGenerator {
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
         val wordCount = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val targetSceneCount = (wordCount / 11).coerceIn(5, 28)
+        val targetSceneCount = if (visualStyle.isDarkFramed) {
+            (wordCount / 8).coerceIn(6, 26)
+        } else {
+            (wordCount / 11).coerceIn(5, 28)
+        }
         val prompt = buildString {
-            appendLine("Turn this script into a CapCut-style multi-clip documentary video with $targetSceneCount fast-paced visual beats covering EVERY single sentence without dropping any text:")
+            if (visualStyle.isDarkFramed) {
+                appendLine("Turn this script into a high-retention dark viral psychology/documentary reel with $targetSceneCount rapid visual cuts covering EVERY sentence without dropping text:")
+            } else {
+                appendLine("Turn this script into a CapCut-style multi-clip documentary video with $targetSceneCount fast-paced visual beats covering EVERY single sentence without dropping any text:")
+            }
             appendLine("---")
             appendLine(script.trim())
             appendLine("---")
@@ -317,10 +327,21 @@ class StoryboardGenerator {
                 appendLine("Preferred narration locale: ${voiceLanguage.localeTag}")
             }
             appendLine("Editing rules:")
-            appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second documentary cuts so different real video clips continuously play behind the narrator.")
+            if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
+                appendLine("- projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'STAY SILENT', 'READ MINDS', 'POWER MOVE'.")
+                appendLine("- headerSubtitle MUST be a matching 2-3 word Bengali subtitle like 'চালাক হও', 'নীরব থাকো', 'মন পড়ো' (if narration is Bengali/Banglish).")
+                appendLine("- Every beat's aiImagePrompt MUST describe a striking, surreal dark psychology editorial illustration (no embedded text, rich ink/painted grain texture, dramatic crimson red/black/ivory/gold contrast, symbolic metaphor matching that exact sentence).")
+                appendLine("- Pace cuts tightly (2.5 to 4.5 seconds per beat) so visuals constantly change like a viral Shorts reel.")
+            } else if (visualStyle == VisualStyle.DARK_VIRAL_FRAME) {
+                appendLine("- projectTitle should be a short dramatic hook like 'The Laws - 7/48', 'Dark Rule - 1/3', or 'Power Principle'.")
+                appendLine("- Every beat's aiImagePrompt MUST describe a moody chiaroscuro dark cinema still (no embedded text, silhouette or intense close-up, deep shadows, crimson/amber rim lighting, matching that exact line).")
+                appendLine("- Pace cuts tightly (2.5 to 4.5 seconds per beat) so clips cut sharply to black between beats.")
+            } else {
+                appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second documentary cuts so different real video clips continuously play behind the narrator.")
+            }
             appendLine("- Preserve ALL of the user's script text and original language (Bengali, English, or mixed Bangla-English) across narrationText.")
             appendLine("- Give EVERY scene a DIFFERENT, concrete 1-2 word English clipSearchQuery (e.g., 'city street', 'ocean waves', 'sunrise clouds', 'clock ticking', 'crowd walking') and a 1-word fallbackClipQuery so every cut displays fresh real footage.")
-            appendLine("- Prefer CINEMATIC_CAPTION and LOWER_THIRD_SPLIT templates so real documentary footage remains front-and-center with crisp word-by-word captions.")
+            appendLine("- Prefer ${if (visualStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION and LOWER_THIRD_SPLIT"} template.")
         }
 
         val rawJson = streamStructuredJson(prompt)
@@ -328,7 +349,7 @@ class StoryboardGenerator {
             rawJson = rawJson,
             visualStyle = visualStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = MotionTemplate.CINEMATIC_CAPTION,
+            defaultTemplateOverride = if (visualStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
             explicitScript = script.trim(),
         )
     }
@@ -342,21 +363,31 @@ class StoryboardGenerator {
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
         val safeSeconds = targetSeconds.coerceIn(15, 300)
-        val sceneCount = when {
-            safeSeconds <= 20 -> "4 to 5"
-            safeSeconds <= 45 -> "6 to 9"
-            safeSeconds <= 75 -> "10 to 13"
-            safeSeconds <= 135 -> "15 to 19"
-            safeSeconds <= 200 -> "19 to 23"
-            else -> "22 to 28"
+        val sceneCount = if (visualStyle.isDarkFramed) {
+            when {
+                safeSeconds <= 20 -> "5 to 7"
+                safeSeconds <= 45 -> "8 to 12"
+                safeSeconds <= 75 -> "12 to 16"
+                safeSeconds <= 135 -> "16 to 22"
+                else -> "22 to 28"
+            }
+        } else {
+            when {
+                safeSeconds <= 20 -> "4 to 5"
+                safeSeconds <= 45 -> "6 to 9"
+                safeSeconds <= 75 -> "10 to 13"
+                safeSeconds <= 135 -> "15 to 19"
+                safeSeconds <= 200 -> "19 to 23"
+                else -> "22 to 28"
+            }
         }
         val approxTotalWords = (safeSeconds * 2.3f).toInt()
         val prompt = buildString {
-            appendLine("The user gave a documentary video topic/prompt:")
+            appendLine("The user gave a video topic/prompt:")
             appendLine("\"${topicPrompt.trim()}\"")
             appendLine()
-            appendLine("Task (CapCut-style Multi-Clip Documentary):")
-            appendLine("1. Write an engaging, human-sounding documentary voiceover script lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
+            appendLine("Task:")
+            appendLine("1. Write an engaging, high-retention voiceover script lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
             if (voiceLanguage == VoiceLanguageOption.BENGALI_BD) {
                 appendLine("   Write narrationText, motionHeadline, and captionSubtitle in natural, expressive Bangladeshi Bengali (bn-BD). Natural English technical terms are okay where appropriate.")
             } else if (voiceLanguage == VoiceLanguageOption.ENGLISH_US) {
@@ -366,10 +397,18 @@ class StoryboardGenerator {
             } else {
                 appendLine("   Match the language of the user's topic prompt (if written in Bengali or Banglish asking for Bangla, write natural Bengali; if English, write crisp English).")
             }
-            appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) so the footage changes constantly like a CapCut documentary edit.")
-            appendLine("3. For EACH beat, assign a UNIQUE, short, concrete 1-2 word English noun query for clipSearchQuery (e.g., 'rain street', 'galaxy stars', 'coral reef', 'solar panel', 'cargo ship') and a single broad English noun for fallbackClipQuery (e.g., 'rain', 'space', 'ocean', 'energy', 'ship'). NEVER repeat the same query in back-to-back beats.")
-            appendLine("4. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${visualStyle.label}.")
-            appendLine("5. Prefer CINEMATIC_CAPTION or LOWER_THIRD_SPLIT motion templates so the stitched real video clips remain clearly visible behind the documentary captions.")
+            if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
+                appendLine("2. projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'DARK MIND', 'SILENT POWER'. headerSubtitle MUST be a matching 2-3 word Bengali subtitle (e.g. 'চালাক হও') if narration is Bengali.")
+                appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a bold, surreal dark psychology editorial art illustration (no embedded text, rich textured ink/canvas, dramatic crimson/black/ivory contrast, powerful metaphor matching the spoken line).")
+            } else if (visualStyle == VisualStyle.DARK_VIRAL_FRAME) {
+                appendLine("2. projectTitle should be a short dramatic hook like 'The Laws - 7/48' or 'Power Rule - 1/5' (so the last number stands out in crimson red).")
+                appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a dramatic chiaroscuro dark cinema film still (no text, moody shadows, crimson rim light, intense visual storytelling).")
+            } else {
+                appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) so the footage changes constantly like a CapCut documentary edit.")
+            }
+            appendLine("4. For EACH beat, assign a UNIQUE, short, concrete 1-2 word English noun query for clipSearchQuery (e.g., 'rain street', 'galaxy stars', 'coral reef', 'chess king', 'dark corridor') and a single broad English noun for fallbackClipQuery. NEVER repeat the same query in back-to-back beats.")
+            appendLine("5. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${visualStyle.label}.")
+            appendLine("6. Prefer ${if (visualStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION or LOWER_THIRD_SPLIT"} motion template.")
         }
 
         val rawJson = streamStructuredJson(prompt)
@@ -377,7 +416,7 @@ class StoryboardGenerator {
             rawJson = rawJson,
             visualStyle = visualStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = MotionTemplate.CINEMATIC_CAPTION,
+            defaultTemplateOverride = if (visualStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
             explicitScript = null,
         )
     }
@@ -411,6 +450,7 @@ class StoryboardGenerator {
     ): StoryboardPlan {
         val root = JSONObject(rawJson)
         val title = root.optString("projectTitle", "Untitled Motion Reel").ifBlank { "Motion Reel" }
+        val headerSubtitle = root.optString("headerSubtitle", "").trim()
         val detectedLocale = if (voiceLanguage != VoiceLanguageOption.AUTO) {
             voiceLanguage.localeTag
         } else {
@@ -423,16 +463,24 @@ class StoryboardGenerator {
                 val obj = scenesArray.getJSONObject(i)
                 val fallbackTpl = defaultTemplateOverride
                     ?: MotionTemplate.entries[i % MotionTemplate.entries.size]
-                val template = runCatching {
-                    MotionTemplate.valueOf(obj.optString("motionTemplate"))
-                }.getOrDefault(fallbackTpl)
+                val template = if (visualStyle.isDarkFramed) {
+                    MotionTemplate.DARK_VIRAL_FRAME
+                } else {
+                    runCatching {
+                        MotionTemplate.valueOf(obj.optString("motionTemplate"))
+                    }.getOrDefault(fallbackTpl)
+                }
 
                 val transition = runCatching {
                     TransitionType.valueOf(obj.optString("transitionType"))
                 }.getOrDefault(TransitionType.entries[i % TransitionType.entries.size])
 
                 val accentHex = parseHexColor(obj.optString("accentHex"), visualStyle.primaryHex)
-                val estimatedMs = obj.optLong("estimatedDurationMs", 5500L).coerceIn(3000L, 25000L)
+                val estimatedMs = if (visualStyle.isDarkFramed) {
+                    obj.optLong("estimatedDurationMs", 3600L).coerceIn(2400L, 12000L)
+                } else {
+                    obj.optLong("estimatedDurationMs", 5500L).coerceIn(3000L, 25000L)
+                }
 
                 add(
                     SceneItem(
@@ -466,6 +514,7 @@ class StoryboardGenerator {
 
         return StoryboardPlan(
             title = title,
+            headerSubtitle = headerSubtitle,
             detectedLocaleTag = resolvedLocale,
             assembledScript = assembledScript,
             scenes = scenes,
@@ -484,11 +533,20 @@ class StoryboardGenerator {
     suspend fun generateSceneArtwork(
         prompt: String,
         aspectRatio: AspectRatioOption,
+        visualStyle: VisualStyle = VisualStyle.KINETIC_NEON,
     ): Bitmap {
-        val targetAspect = when (aspectRatio) {
-            AspectRatioOption.PORTRAIT_9_16 -> AspectRatio.PORTRAIT_9x16
-            AspectRatioOption.LANDSCAPE_16_9 -> AspectRatio.LANDSCAPE_16x9
-            AspectRatioOption.SQUARE_1_1 -> AspectRatio.SQUARE_1x1
+        val targetAspect = if (visualStyle.isDarkFramed) {
+            if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
+                AspectRatio.SQUARE_1x1
+            } else {
+                AspectRatio.LANDSCAPE_16x9
+            }
+        } else {
+            when (aspectRatio) {
+                AspectRatioOption.PORTRAIT_9_16 -> AspectRatio.PORTRAIT_9x16
+                AspectRatioOption.LANDSCAPE_16_9 -> AspectRatio.LANDSCAPE_16x9
+                AspectRatioOption.SQUARE_1_1 -> AspectRatio.SQUARE_1x1
+            }
         }
         val config = generationConfig {
             responseModalities = listOf(ResponseModality.IMAGE)
@@ -502,10 +560,17 @@ class StoryboardGenerator {
             generationConfig = config,
         )
 
+        val styleDirective = when (visualStyle) {
+            VisualStyle.DARK_BOX_EDITION ->
+                "Bold dark psychology editorial art illustration, surreal minimalist metaphor, rich paper/canvas ink grain texture, high-contrast crimson red, stark black, off-white, and subtle amber palette, centered strong subject, absolutely NO text or letters or watermarks"
+            VisualStyle.DARK_VIRAL_FRAME ->
+                "Moody dark cinematic film still, chiaroscuro lighting, dramatic red or cold cyan rim light, intense silhouette or expressive close-up, deep shadows, high contrast 35mm movie frame, absolutely NO text or letters or watermarks"
+            else ->
+                "Cinematic motion-graphics video frame, atmospheric lighting, high contrast, absolutely NO embedded text or watermarks"
+        }
+
         val response = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
-            imageModel.generateContent(
-                "Cinematic motion-graphics video frame, atmospheric lighting, high contrast, no embedded text: $prompt"
-            )
+            imageModel.generateContent("$styleDirective: $prompt")
         }
         val imagePart = response.candidates.firstOrNull()
             ?.content?.parts?.filterIsInstance<ImagePart>()

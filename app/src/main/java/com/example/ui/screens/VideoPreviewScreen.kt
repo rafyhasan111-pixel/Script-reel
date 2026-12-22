@@ -91,6 +91,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.media.DarkAmbientAudioBed
 import com.example.data.media.MotionGraphicsRenderer
 import com.example.data.model.CustomVoiceMode
 import com.example.data.model.MotionTemplate
@@ -180,11 +181,39 @@ fun VideoPreviewScreen(
     var lastSpokenSceneId by remember { mutableStateOf<String?>(null) }
 
     val mediaPlayer = remember { MediaPlayer() }
+    val ambientPlayer = remember { MediaPlayer() }
+    var ambientPrepared by remember { mutableStateOf(false) }
+
     DisposableEffect(Unit) {
         onDispose {
             runCatching { mediaPlayer.stop() }
             runCatching { mediaPlayer.release() }
+            runCatching { ambientPlayer.stop() }
+            runCatching { ambientPlayer.release() }
             viewModel.voiceoverSynthesizer.stopLiveSpeech()
+        }
+    }
+
+    LaunchedEffect(isPlaying, currentProject.enableAmbientMusic) {
+        if (!currentProject.enableAmbientMusic || !isPlaying) {
+            runCatching { if (ambientPlayer.isPlaying) ambientPlayer.pause() }
+            return@LaunchedEffect
+        }
+        runCatching {
+            if (!ambientPrepared) {
+                val loopFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    DarkAmbientAudioBed.getOrCreatePreviewLoopWav(context)
+                }
+                ambientPlayer.reset()
+                ambientPlayer.setDataSource(loopFile.absolutePath)
+                ambientPlayer.isLooping = true
+                ambientPlayer.setVolume(0.24f, 0.24f)
+                ambientPlayer.prepare()
+                ambientPrepared = true
+            }
+            if (!ambientPlayer.isPlaying) {
+                ambientPlayer.start()
+            }
         }
     }
 
@@ -392,6 +421,9 @@ fun VideoPreviewScreen(
                                             isRealClipsFocus = currentProject.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS ||
                                                 !activeScene.clipLocalPath.isNullOrBlank() ||
                                                 !activeScene.userPickedUri.isNullOrBlank(),
+                                            headerTitle = currentProject.title,
+                                            headerSubtitle = currentProject.headerSubtitle,
+                                            showCaptions = currentProject.showCaptions,
                                         )
                                     }
                                 }

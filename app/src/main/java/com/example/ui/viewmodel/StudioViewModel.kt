@@ -24,6 +24,7 @@ import com.example.data.model.ScriptPreset
 import com.example.data.model.TransitionType
 import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VideoProject
+import com.example.data.model.VisualSourceMode
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoicePersona
@@ -114,13 +115,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _aspectRatio = MutableStateFlow(AspectRatioOption.PORTRAIT_9_16)
     val aspectRatio: StateFlow<AspectRatioOption> = _aspectRatio.asStateFlow()
 
-    private val _visualStyle = MutableStateFlow(VisualStyle.KINETIC_NEON)
+    private val _visualStyle = MutableStateFlow(VisualStyle.DARK_BOX_EDITION)
     val visualStyle: StateFlow<VisualStyle> = _visualStyle.asStateFlow()
 
     private val _voiceLanguage = MutableStateFlow(VoiceLanguageOption.AUTO)
     val voiceLanguage: StateFlow<VoiceLanguageOption> = _voiceLanguage.asStateFlow()
 
-    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.KORE)
+    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.ALGENIB)
     val selectedVoicePersona: StateFlow<VoicePersona> = _selectedVoicePersona.asStateFlow()
 
     private val _speechRate = MutableStateFlow(1.0f)
@@ -148,7 +149,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceFeedbackMessage = MutableStateFlow<String?>(null)
     val voiceFeedbackMessage: StateFlow<String?> = _voiceFeedbackMessage.asStateFlow()
 
-    private val _useAiGeneratedVisuals = MutableStateFlow(false)
+    private val _visualSourceMode = MutableStateFlow(VisualSourceMode.AI_ART)
+    val visualSourceMode: StateFlow<VisualSourceMode> = _visualSourceMode.asStateFlow()
+
+    private val _showCaptions = MutableStateFlow(false)
+    val showCaptions: StateFlow<Boolean> = _showCaptions.asStateFlow()
+
+    private val _enableAmbientMusic = MutableStateFlow(true)
+    val enableAmbientMusic: StateFlow<Boolean> = _enableAmbientMusic.asStateFlow()
+
+    private val _useAiGeneratedVisuals = MutableStateFlow(true)
     val useAiGeneratedVisuals: StateFlow<Boolean> = _useAiGeneratedVisuals.asStateFlow()
 
     private val _attachedClipUris = MutableStateFlow<List<Uri>>(emptyList())
@@ -175,12 +185,42 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     val promptPresets: List<PromptPreset> = listOf(
         PromptPreset(
+            label = "Be Clever (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.REEL_30,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "কেউ তোমাকে বারবার বোকা বললে সাইকোলজিক্যাল লেবেলিং ইফেক্ট কীভাবে কাজ করে এবং কীভাবে চালাক হয়ে নিজের আত্মবিশ্বাস ধরে রাখবে",
+            style = VisualStyle.DARK_BOX_EDITION,
+            visualSource = VisualSourceMode.AI_ART,
+            preferredPersona = VoicePersona.ALGENIB,
+            showCaptions = false,
+            enableAmbientMusic = true,
+        ),
+        PromptPreset(
+            label = "The Laws 7/48",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.MINUTE_1,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "The 48 Laws of Power এর Law 7: অন্যকে দিয়ে কাজ করিয়ে নাও কিন্তু ক্রেডিট সবসময় নিজের রাখো — একটি ডার্ক সিনেম্যাটিক বাংলা ভিডিও",
+            style = VisualStyle.DARK_VIRAL_FRAME,
+            visualSource = VisualSourceMode.AI_ART,
+            preferredPersona = VoicePersona.CHARON,
+            showCaptions = false,
+            enableAmbientMusic = true,
+        ),
+        PromptPreset(
             label = "মহাকাশ রহস্য (BN)",
             languageHint = VoiceLanguageOption.BENGALI_BD,
             tone = VoiceToneStyle.DOCUMENTARY,
             duration = VideoDurationTarget.MINUTE_1,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             prompt = "মহাকাশের ব্ল্যাক হোল এবং নক্ষত্রের জন্ম নিয়ে একটি রোমাঞ্চকর ডকুমেন্টারি ভিডিও তৈরি করো",
+            style = VisualStyle.KINETIC_NEON,
+            visualSource = VisualSourceMode.REAL_CLIPS,
+            showCaptions = true,
+            enableAmbientMusic = false,
         ),
         PromptPreset(
             label = "Ocean Mysteries",
@@ -189,6 +229,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             duration = VideoDurationTarget.MINUTES_2,
             ratio = AspectRatioOption.LANDSCAPE_16_9,
             prompt = "Explore the hidden wonders of the deep ocean, glowing sea creatures, and underwater coral reefs",
+            style = VisualStyle.CYBER_WAVE,
+            visualSource = VisualSourceMode.REAL_CLIPS,
+            showCaptions = true,
+            enableAmbientMusic = false,
         ),
         PromptPreset(
             label = "বর্ষার শহর (BN)",
@@ -197,18 +241,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             duration = VideoDurationTarget.REEL_30,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             prompt = "বর্ষার বিকেলে শহরের বৃষ্টি, মেঘলা আকাশ আর শান্ত প্রকৃতির ওপর একটি আবেগপূর্ণ ভিডিও",
-        ),
-        PromptPreset(
-            label = "Future Cities",
-            languageHint = VoiceLanguageOption.ENGLISH_US,
-            tone = VoiceToneStyle.ENERGETIC,
-            duration = VideoDurationTarget.MINUTE_1,
-            ratio = AspectRatioOption.PORTRAIT_9_16,
-            prompt = "How clean solar energy, high-speed trains, and green architecture are transforming modern cities",
+            style = VisualStyle.EDITORIAL_LUXE,
+            visualSource = VisualSourceMode.REAL_CLIPS,
+            showCaptions = true,
+            enableAmbientMusic = false,
         ),
     )
 
     val presets: List<ScriptPreset> = listOf(
+        ScriptPreset(
+            label = "সাইকোলজি (Dark Box)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            style = VisualStyle.DARK_BOX_EDITION,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            visualSource = VisualSourceMode.AI_ART,
+            preferredPersona = VoicePersona.ALGENIB,
+            showCaptions = false,
+            enableAmbientMusic = true,
+            script = "কেউ তোমাকে বোকা বলেছে, আর তুমি সত্যিই নিজেকে বোকা ভাবতে শুরু করেছো? তাহলে সাবধান! কারণ তোমার সঙ্গে একটা সাইকোলজিক্যাল গেম খেলা হচ্ছে। সাইকোলজিতে একে বলা হয় লেবেলিং ইফেক্ট। মনে রেখো, কেউ তোমাকে কী নামে ডাকছে সেটাই তোমার পরিচয় নয়।",
+        ),
+        ScriptPreset(
+            label = "The Laws 7/48",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            style = VisualStyle.DARK_VIRAL_FRAME,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            visualSource = VisualSourceMode.AI_ART,
+            preferredPersona = VoicePersona.CHARON,
+            showCaptions = false,
+            enableAmbientMusic = true,
+            script = "ভাবো এটা কেমন হবে যে কাজ অন্য মানুষ করবে, নাম টাকা পাওয়ার সবকিছুই তোমার হবে। এটাই হলো ল নাম্বার সেভেন। তুমি একটু লক্ষ্য করলেই দেখতে পারবে, একা মানুষ কোনোদিনও জিনিয়াস হতে পারে না। জিনিয়াস তো সেই যে অন্যের স্কিল আর ট্যালেন্টকে নিজের করে ব্যবহার করতে জানে।",
+        ),
         ScriptPreset(
             label = "বাংলা মোটিভেশন",
             languageHint = VoiceLanguageOption.BENGALI_BD,
@@ -222,20 +284,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             style = VisualStyle.CYBER_WAVE,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             script = "Every great idea starts with a single sentence. Today, creators are turning raw scripts into kinetic stories in seconds. Dynamic motion graphics bring bold words to life, matched clips set the mood, and clear voiceover connects with every viewer.",
-        ),
-        ScriptPreset(
-            label = "Product Launch",
-            languageHint = VoiceLanguageOption.ENGLISH_US,
-            style = VisualStyle.EDITORIAL_LUXE,
-            ratio = AspectRatioOption.LANDSCAPE_16_9,
-            script = "Meet the next generation of creative workflow. Designed for speed, crafted with precision, and built for storytellers everywhere. Transform your thoughts into studio-ready video without a complex timeline.",
-        ),
-        ScriptPreset(
-            label = "Nature & Travel",
-            languageHint = VoiceLanguageOption.AUTO,
-            style = VisualStyle.EMERALD_PULSE,
-            ratio = AspectRatioOption.SQUARE_1_1,
-            script = "Above the misty mountains, morning light breaks across quiet valleys. Every journey teaches us to slow down, breathe deeply, and capture moments that stay forever.",
         ),
     )
 
@@ -268,6 +316,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _voiceToneStyle.value = preset.tone
         _targetDurationSeconds.value = preset.duration.targetSeconds
         _aspectRatio.value = preset.ratio
+        _visualStyle.value = preset.style
+        _visualSourceMode.value = preset.visualSource
+        _useAiGeneratedVisuals.value = preset.visualSource != VisualSourceMode.REAL_CLIPS
+        _showCaptions.value = preset.showCaptions
+        _enableAmbientMusic.value = preset.enableAmbientMusic
+        preset.preferredPersona?.let { persona ->
+            if (_activeCustomVoice.value == null) {
+                _selectedVoicePersona.value = persona
+                _speechRate.value = persona.defaultRate
+                _speechPitch.value = persona.defaultPitch
+            }
+        }
     }
 
     fun updateScriptText(value: String) {
@@ -279,6 +339,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _voiceLanguage.value = preset.languageHint
         _visualStyle.value = preset.style
         _aspectRatio.value = preset.ratio
+        _visualSourceMode.value = preset.visualSource
+        _useAiGeneratedVisuals.value = preset.visualSource != VisualSourceMode.REAL_CLIPS
+        _showCaptions.value = preset.showCaptions
+        _enableAmbientMusic.value = preset.enableAmbientMusic
+        preset.preferredPersona?.let { persona ->
+            if (_activeCustomVoice.value == null) {
+                _selectedVoicePersona.value = persona
+                _speechRate.value = persona.defaultRate
+                _speechPitch.value = persona.defaultPitch
+            }
+        }
     }
 
     fun setAspectRatio(ratio: AspectRatioOption) {
@@ -287,6 +358,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setVisualStyle(style: VisualStyle) {
         _visualStyle.value = style
+        if (style.isDarkFramed) {
+            _showCaptions.value = false
+            _enableAmbientMusic.value = true
+            _visualSourceMode.value = VisualSourceMode.AI_ART
+            _useAiGeneratedVisuals.value = true
+            if (_activeCustomVoice.value == null) {
+                val suggested = if (style == VisualStyle.DARK_BOX_EDITION) VoicePersona.ALGENIB else VoicePersona.CHARON
+                _selectedVoicePersona.value = suggested
+                _speechRate.value = suggested.defaultRate
+                _speechPitch.value = suggested.defaultPitch
+            }
+        } else {
+            _showCaptions.value = true
+        }
+    }
+
+    fun setVisualSourceMode(mode: VisualSourceMode) {
+        _visualSourceMode.value = mode
+        _useAiGeneratedVisuals.value = mode != VisualSourceMode.REAL_CLIPS
+    }
+
+    fun setShowCaptions(show: Boolean) {
+        _showCaptions.value = show
+    }
+
+    fun setEnableAmbientMusic(enabled: Boolean) {
+        _enableAmbientMusic.value = enabled
     }
 
     fun setVoiceLanguage(lang: VoiceLanguageOption) {
@@ -623,6 +721,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         return scene
     }
 
+    private suspend fun resolveVisualForScene(
+        projectId: String,
+        scene: SceneItem,
+        sceneIndex: Int,
+        visualStyle: VisualStyle,
+        aspectRatio: AspectRatioOption,
+        visualSource: VisualSourceMode,
+        excludeUrls: MutableSet<String>,
+    ): SceneItem {
+        val wantAiArt = when (visualSource) {
+            VisualSourceMode.AI_ART -> true
+            VisualSourceMode.REAL_CLIPS -> false
+            VisualSourceMode.SMART_MIX -> sceneIndex % 2 == 0
+        }
+        if (wantAiArt) {
+            val bmp = runCatching {
+                storyboardGenerator.generateSceneArtwork(
+                    prompt = scene.aiImagePrompt,
+                    aspectRatio = aspectRatio,
+                    visualStyle = visualStyle,
+                )
+            }.getOrNull()
+            if (bmp != null) {
+                val saved = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, bmp)
+                return scene.copy(
+                    clipLocalPath = saved.absolutePath,
+                    clipIsVideo = false,
+                )
+            }
+        }
+        return fetchVerifiedClip(projectId, scene, excludeUrls)
+    }
+
     fun generateCurrentMode() {
         when (_creationMode.value) {
             CreationMode.SCRIPT_TO_MOTION -> generateVideoProject()
@@ -644,6 +775,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         val chosenRatio = _aspectRatio.value
         val chosenStyle = _visualStyle.value
+        val chosenVisualSource = _visualSourceMode.value
+        val chosenShowCaptions = _showCaptions.value
+        val chosenAmbient = _enableAmbientMusic.value
         val chosenVoice = _voiceLanguage.value
         val chosenRate = _speechRate.value
         val chosenPitch = _speechPitch.value
@@ -746,10 +880,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val finalScenes = mutableListOf<SceneItem>()
                 for ((idx, scene) in voicedScenes.withIndex()) {
                     val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
+                    val stepVerb = if (chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
+                        "Matching clip"
+                    } else {
+                        "Creating visual"
+                    }
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "Matching verified clip ${idx + 1} of ${voicedScenes.size}…",
+                        label = "$stepVerb ${idx + 1} of ${voicedScenes.size}…",
                         progress = pct,
                     )
                     val pickedUri = userClips.getOrNull(idx)?.toString()
@@ -757,19 +896,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         finalScenes.add(scene.copy(userPickedUri = pickedUri))
                         continue
                     }
-                    finalScenes.add(fetchVerifiedClip(projectId, scene, usedClipUrls))
+                    finalScenes.add(
+                        resolveVisualForScene(
+                            projectId = projectId,
+                            scene = scene,
+                            sceneIndex = idx,
+                            visualStyle = chosenStyle,
+                            aspectRatio = chosenRatio,
+                            visualSource = chosenVisualSource,
+                            excludeUrls = usedClipUrls,
+                        )
+                    )
                 }
 
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 4,
                     totalSteps = 4,
-                    label = "Assembling voice-synced real video timeline…",
+                    label = "Assembling voice-synced viral video timeline…",
                     progress = 0.96f,
                 )
 
                 val project = VideoProject(
                     id = projectId,
                     title = plan.title,
+                    headerSubtitle = plan.headerSubtitle,
                     script = plan.assembledScript,
                     creationMode = CreationMode.PROMPT_TO_VOICE_CLIPS,
                     aspectRatio = chosenRatio,
@@ -781,6 +931,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     detectedLocaleTag = plan.detectedLocaleTag,
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
+                    showCaptions = chosenShowCaptions,
+                    enableAmbientMusic = chosenAmbient,
                     scenes = finalScenes,
                 )
                 repository.saveProject(project)
@@ -813,11 +965,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         val chosenRatio = _aspectRatio.value
         val chosenStyle = _visualStyle.value
+        val chosenVisualSource = _visualSourceMode.value
+        val chosenShowCaptions = _showCaptions.value
+        val chosenAmbient = _enableAmbientMusic.value
         val chosenVoice = _voiceLanguage.value
         val chosenRate = _speechRate.value
         val chosenPitch = _speechPitch.value
         val userClips = _attachedClipUris.value
-        val preferAiArt = _useAiGeneratedVisuals.value
         val customVoice = _activeCustomVoice.value
         val activeMode = _customVoiceMode.value
         val useDirectNarration = customVoice != null &&
@@ -863,10 +1017,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val enrichedWithClips = mutableListOf<SceneItem>()
                 for ((idx, scene) in plan.scenes.withIndex()) {
                     val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
+                    val stepVerb = if (chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
+                        "Matching documentary clip"
+                    } else {
+                        "Creating visual"
+                    }
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 2,
                         totalSteps = 4,
-                        label = "Matching documentary clip ${idx + 1} of ${plan.scenes.size}…",
+                        label = "$stepVerb ${idx + 1} of ${plan.scenes.size}…",
                         progress = pct,
                     )
                     val pickedUri = userClips.getOrNull(idx)?.toString()
@@ -875,23 +1034,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         continue
                     }
 
-                    if (preferAiArt) {
-                        val bmp = runCatching {
-                            storyboardGenerator.generateSceneArtwork(scene.aiImagePrompt, chosenRatio)
-                        }.getOrNull()
-                        if (bmp != null) {
-                            val saved = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, bmp)
-                            enrichedWithClips.add(
-                                scene.copy(
-                                    clipLocalPath = saved.absolutePath,
-                                    clipIsVideo = false,
-                                )
-                            )
-                            continue
-                        }
-                    }
-
-                    enrichedWithClips.add(fetchVerifiedClip(projectId, scene, excludeUrls = usedClipUrls))
+                    enrichedWithClips.add(
+                        resolveVisualForScene(
+                            projectId = projectId,
+                            scene = scene,
+                            sceneIndex = idx,
+                            visualStyle = chosenStyle,
+                            aspectRatio = chosenRatio,
+                            visualSource = chosenVisualSource,
+                            excludeUrls = usedClipUrls,
+                        )
+                    )
                 }
 
                 val finalScenes = if (useDirectNarration && customVoice != null) {
@@ -946,6 +1099,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val project = VideoProject(
                     id = projectId,
                     title = plan.title,
+                    headerSubtitle = plan.headerSubtitle,
                     script = rawScript,
                     creationMode = CreationMode.SCRIPT_TO_MOTION,
                     aspectRatio = chosenRatio,
@@ -957,6 +1111,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     detectedLocaleTag = plan.detectedLocaleTag,
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
+                    showCaptions = chosenShowCaptions,
+                    enableAmbientMusic = chosenAmbient,
                     scenes = finalScenes,
                 )
                 repository.saveProject(project)
@@ -1123,6 +1279,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val bitmap = storyboardGenerator.generateSceneArtwork(
                     prompt = scene.aiImagePrompt,
                     aspectRatio = project.aspectRatio,
+                    visualStyle = project.visualStyle,
                 )
                 val file = clipMatcherService.saveBitmapToSceneClip(project.id, sceneId, bitmap)
                 val updatedProject = project.copy(

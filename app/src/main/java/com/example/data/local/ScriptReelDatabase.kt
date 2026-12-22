@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 data class ProjectEntity(
     @PrimaryKey val id: String,
     val title: String,
+    val headerSubtitle: String = "",
     val script: String,
     val creationModeName: String = "SCRIPT_TO_MOTION",
     val aspectRatioName: String,
@@ -34,6 +35,8 @@ data class ProjectEntity(
     val detectedLocaleTag: String,
     val customVoiceAudioPath: String? = null,
     val customVoiceModeName: String = "MATCH_VOICE_STYLE",
+    val showCaptions: Boolean = true,
+    val enableAmbientMusic: Boolean = false,
     val exportedMp4Path: String?,
     val createdAtMs: Long,
 )
@@ -119,7 +122,7 @@ interface ScriptReelDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -154,6 +157,20 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN headerSubtitle TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN showCaptions INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN enableAmbientMusic INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -161,7 +178,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                     ScriptReelDatabase::class.java,
                     "scriptreel.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
