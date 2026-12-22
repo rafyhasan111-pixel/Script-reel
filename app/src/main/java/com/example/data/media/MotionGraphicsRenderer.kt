@@ -179,9 +179,15 @@ object MotionGraphicsRenderer {
             addRoundRect(frameRect, cornerRadius, cornerRadius, Path.Direction.CW)
         }
 
-        // Smooth dip-to-black fade (fast dramatic cuts matching reference videos)
-        val fadeIn = (p / 0.11f).coerceIn(0f, 1f)
-        val fadeOut = ((1f - p) / 0.11f).coerceIn(0f, 1f)
+        // Energy-aware dip-to-black fade (punchier on hooks/climax, smoother on calm/outro beats)
+        val energy = scene.energyLevel.coerceIn(1, 10)
+        val fadeFraction = when {
+            energy >= 8 || scene.beatRole == com.example.data.model.SceneBeatRole.HOOK -> 0.08f
+            energy <= 4 -> 0.16f
+            else -> 0.11f
+        }
+        val fadeIn = (p / fadeFraction).coerceIn(0f, 1f)
+        val fadeOut = ((1f - p) / fadeFraction).coerceIn(0f, 1f)
         val cutVisibility = min(fadeIn, fadeOut)
         val blackVeilAlpha = ((1f - easeOutCubic(cutVisibility)) * 255f).toInt().coerceIn(0, 255)
 
@@ -200,6 +206,7 @@ object MotionGraphicsRenderer {
                 bmp = frames[frameIdx],
                 progress = if (frames.size > 1) p * 0.55f else p,
                 sceneIndex = sceneNumber,
+                energyLevel = energy,
             )
         } else {
             // Dramatic red/black moody placeholder gradient when no frame decoded
@@ -289,14 +296,16 @@ object MotionGraphicsRenderer {
         bmp: Bitmap,
         progress: Float,
         sceneIndex: Int,
+        energyLevel: Int = 5,
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
         val baseScale = maxOf(rect.width() / bw, rect.height() / bh)
+        val zoomSpan = 0.05f + (energyLevel.coerceIn(1, 10) / 10f) * 0.10f
         val zoom = if (sceneIndex % 2 == 0) {
-            1.02f + 0.09f * progress
+            1.02f + zoomSpan * progress
         } else {
-            1.11f - 0.09f * progress
+            (1.02f + zoomSpan) - zoomSpan * progress
         }
         val scale = baseScale * zoom
         val scaledW = bw * scale

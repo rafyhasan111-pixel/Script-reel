@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.MotionTemplate
+import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
+import com.example.data.model.SceneVisualType
 import com.example.data.model.TransitionType
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
@@ -113,7 +115,21 @@ class StoryboardGenerator {
                             description = "Vivid hex color such as #FF6B4A or #22D3EE matching the scene mood"
                         ),
                         "estimatedDurationMs" to Schema.integer(
-                            description = "Estimated spoken duration in milliseconds between 3200 and 22000"
+                            description = "Estimated spoken duration in milliseconds between 2400 and 22000"
+                        ),
+                        "recommendedVisualType" to Schema.enumeration(
+                            values = SceneVisualType.entries.map { it.name },
+                            description = "Choose AI_ART for hooks, psychology, inner emotions, surreal metaphors, or dramatic reveals; choose REAL_CLIP for real-world places, crowds, weather, nature, technology, science, travel, or concrete documentary proof"
+                        ),
+                        "beatRole" to Schema.enumeration(
+                            values = SceneBeatRole.entries.map { it.name },
+                            description = "Story role of this beat: HOOK (opening scroll-stopper), BUILDUP (context), TENSION (warning/twist/conflict), PROOF (real-world fact/example), CLIMAX (peak reveal), or OUTRO (memorable closing takeaway)"
+                        ),
+                        "energyLevel" to Schema.integer(
+                            description = "Visual pacing energy from 1 (calm reflective) to 10 (intense urgent climax)"
+                        ),
+                        "visualReason" to Schema.string(
+                            description = "Very short 4 to 8 word rationale for why this visual fits this exact spoken line (e.g., 'Metaphor for mental manipulation', 'Real crowd grounds the claim', 'Scroll-stopping opening silhouette')"
                         ),
                     ),
                 ),
@@ -162,14 +178,15 @@ class StoryboardGenerator {
 
     private val systemDirectorInstruction = content {
         text(
-            "You are a CapCut-style documentary video editor, voiceover director, and motion-graphics artist. " +
-                "Break every script or topic into brisk, engaging visual beats (around 3.5 to 6.5 seconds per clip for shorts/reels, " +
-                "and 5 to 9 seconds per clip for 2-5 minute documentaries) so multiple distinct real video clips stitch together dynamically like a professional documentary. " +
-                "For clipSearchQuery and fallbackClipQuery, ALWAYS use short, literal, widely filmed English nouns " +
-                "(1-2 words max, like 'ocean waves', 'train night', 'solar panel', 'rocket launch', 'forest mist', 'dhaka street', 'rain window') " +
-                "that reliably return real stock footage on Wikimedia Commons — NEVER repeat the same clipSearchQuery across consecutive beats, and NEVER use abstract or poetic phrases. " +
-                "Always output English clipSearchQuery/fallbackClipQuery even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or mixed Bangla-English. " +
-                "Write natural, documentary-grade voiceover narration in authentic Bengali (bn-BD) when requested in Bengali/Banglish, crisp English (en-US) when requested in English, and preserve mixed bilingual words smoothly."
+            "You are an elite viral Shorts/Reels & CapCut documentary retention editor, visual director, and voiceover strategist. " +
+                "Your #1 job is deciding THE MOST ATTRACTIVE, emotionally resonant visual for EVERY SINGLE spoken beat so viewers never swipe away.\n" +
+                "Smart visual selection rules:\n" +
+                "- Pick recommendedVisualType = AI_ART for scroll-stopping HOOKs, psychological concepts, inner emotions, warnings, metaphors, dark philosophy, imagination, or CLIMAX reveals where stylized symbolic art hits far harder than stock video.\n" +
+                "- Pick recommendedVisualType = REAL_CLIP for real-world PROOF, concrete everyday scenes, crowds, cities, nature, weather, travel, technology, history, or physical action where authentic footage builds trust.\n" +
+                "- Vary the pacing with energyLevel (1-10) and beatRole (HOOK, BUILDUP, TENSION, PROOF, CLIMAX, OUTRO): open with energy 8-10 HOOK (~2.5-3.5s), alternate tension & grounded proof in the middle, peak at CLIMAX, and land cleanly at OUTRO.\n" +
+                "- NEVER repeat the same clipSearchQuery across consecutive beats. Always use short, literal, widely filmed 1-2 word English nouns for clipSearchQuery/fallbackClipQuery even when narration is Bengali, Hindi, or mixed Bangla-English.\n" +
+                "- Write a concise 4-8 word visualReason explaining why your chosen visual matches that exact line.\n" +
+                "- Write natural, documentary-grade voiceover narration in authentic Bengali (bn-BD) when requested in Bengali/Banglish, crisp English (en-US) when requested in English, and preserve mixed bilingual words smoothly."
         )
     }
 
@@ -471,15 +488,54 @@ class StoryboardGenerator {
                     }.getOrDefault(fallbackTpl)
                 }
 
+                val beatRole = runCatching {
+                    SceneBeatRole.valueOf(obj.optString("beatRole"))
+                }.getOrDefault(
+                    when {
+                        i == 0 -> SceneBeatRole.HOOK
+                        i == scenesArray.length() - 1 -> SceneBeatRole.OUTRO
+                        i == scenesArray.length() - 2 -> SceneBeatRole.CLIMAX
+                        else -> SceneBeatRole.BUILDUP
+                    }
+                )
+                val recommendedType = runCatching {
+                    SceneVisualType.valueOf(obj.optString("recommendedVisualType"))
+                }.getOrDefault(
+                    when (beatRole) {
+                        SceneBeatRole.HOOK, SceneBeatRole.TENSION, SceneBeatRole.CLIMAX -> SceneVisualType.AI_ART
+                        else -> if (visualStyle.isDarkFramed) SceneVisualType.AI_ART else SceneVisualType.REAL_CLIP
+                    }
+                )
+                val energyLevel = obj.optInt(
+                    "energyLevel",
+                    when (beatRole) {
+                        SceneBeatRole.HOOK -> 9
+                        SceneBeatRole.CLIMAX -> 9
+                        SceneBeatRole.TENSION -> 8
+                        SceneBeatRole.PROOF -> 6
+                        SceneBeatRole.OUTRO -> 4
+                        SceneBeatRole.BUILDUP -> 5
+                    }
+                ).coerceIn(1, 10)
+                val visualReason = obj.optString("visualReason").trim().ifBlank {
+                    "${beatRole.label} • Best fit: ${recommendedType.label}"
+                }
+
                 val transition = runCatching {
                     TransitionType.valueOf(obj.optString("transitionType"))
-                }.getOrDefault(TransitionType.entries[i % TransitionType.entries.size])
+                }.getOrDefault(
+                    when (beatRole) {
+                        SceneBeatRole.HOOK, SceneBeatRole.CLIMAX -> TransitionType.ZOOM_PUSH
+                        SceneBeatRole.TENSION -> TransitionType.SLIDE_LEFT
+                        else -> TransitionType.CROSSFADE
+                    }
+                )
 
                 val accentHex = parseHexColor(obj.optString("accentHex"), visualStyle.primaryHex)
                 val estimatedMs = if (visualStyle.isDarkFramed) {
-                    obj.optLong("estimatedDurationMs", 3600L).coerceIn(2400L, 12000L)
+                    obj.optLong("estimatedDurationMs", 3400L).coerceIn(2200L, 12000L)
                 } else {
-                    obj.optLong("estimatedDurationMs", 5500L).coerceIn(3000L, 25000L)
+                    obj.optLong("estimatedDurationMs", 5200L).coerceIn(2600L, 25000L)
                 }
 
                 add(
@@ -495,6 +551,10 @@ class StoryboardGenerator {
                         aiImagePrompt = obj.optString("aiImagePrompt", "cinematic atmospheric scene").trim(),
                         accentHex = accentHex,
                         durationMs = estimatedMs,
+                        recommendedVisualType = recommendedType,
+                        beatRole = beatRole,
+                        energyLevel = energyLevel,
+                        visualReason = visualReason,
                     )
                 )
             }
@@ -534,6 +594,7 @@ class StoryboardGenerator {
         prompt: String,
         aspectRatio: AspectRatioOption,
         visualStyle: VisualStyle = VisualStyle.KINETIC_NEON,
+        beatRole: SceneBeatRole = SceneBeatRole.BUILDUP,
     ): Bitmap {
         val targetAspect = if (visualStyle.isDarkFramed) {
             if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
@@ -560,13 +621,22 @@ class StoryboardGenerator {
             generationConfig = config,
         )
 
+        val roleCue = when (beatRole) {
+            SceneBeatRole.HOOK -> "ultra-compelling scroll-stopping opening composition, dramatic eye contact or bold silhouette"
+            SceneBeatRole.TENSION -> "high psychological tension, stark shadow split, suspenseful dramatic angle"
+            SceneBeatRole.CLIMAX -> "powerful grand climactic payoff composition, intense rim glow, maximum visual drama"
+            SceneBeatRole.OUTRO -> "memorable calm closing frame, iconic minimalist visual lingering impact"
+            SceneBeatRole.PROOF -> "grounded crisp documentary editorial realism, clear storytelling detail"
+            SceneBeatRole.BUILDUP -> "atmospheric storytelling depth, clear focal subject"
+        }
+
         val styleDirective = when (visualStyle) {
             VisualStyle.DARK_BOX_EDITION ->
-                "Bold dark psychology editorial art illustration, surreal minimalist metaphor, rich paper/canvas ink grain texture, high-contrast crimson red, stark black, off-white, and subtle amber palette, centered strong subject, absolutely NO text or letters or watermarks"
+                "Bold dark psychology editorial art illustration, surreal minimalist metaphor, rich paper/canvas ink grain texture, high-contrast crimson red, stark black, off-white, and subtle amber palette, $roleCue, absolutely NO text or letters or watermarks"
             VisualStyle.DARK_VIRAL_FRAME ->
-                "Moody dark cinematic film still, chiaroscuro lighting, dramatic red or cold cyan rim light, intense silhouette or expressive close-up, deep shadows, high contrast 35mm movie frame, absolutely NO text or letters or watermarks"
+                "Moody dark cinematic film still, chiaroscuro lighting, dramatic red or cold cyan rim light, deep shadows, high contrast 35mm movie frame, $roleCue, absolutely NO text or letters or watermarks"
             else ->
-                "Cinematic motion-graphics video frame, atmospheric lighting, high contrast, absolutely NO embedded text or watermarks"
+                "Cinematic motion-graphics video frame, atmospheric lighting, high contrast, $roleCue, absolutely NO embedded text or watermarks"
         }
 
         val response = withTimeout(IMAGE_GEN_TIMEOUT_MS) {

@@ -577,6 +577,9 @@ fun VideoPreviewScreen(
                 onGenerateAiArt = {
                     viewModel.generateAiArtworkForScene(currentProject, targetScene.id)
                 },
+                onAutoPickVisual = {
+                    viewModel.autoPickVisualForScene(currentProject, targetScene.id)
+                },
                 onClose = { editingScene = null },
             )
         }
@@ -758,9 +761,20 @@ private fun SceneTimelineCard(
                         shape = RoundedCornerShape(6.dp),
                     ) {
                         Text(
-                            text = "S${index + 1} • ${scene.motionTemplate.label}",
+                            text = "S${index + 1} • ${scene.beatRole.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(scene.accentHex),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(6.dp),
+                    ) {
+                        Text(
+                            text = scene.recommendedVisualType.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -784,6 +798,15 @@ private fun SceneTimelineCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (scene.visualReason.isNotBlank()) {
+                    Text(
+                        text = "AI: ${scene.visualReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             IconButton(
@@ -811,6 +834,7 @@ private fun SceneEditorSheetContent(
     onSelectClipCandidate: (com.example.data.model.ClipCandidate) -> Unit,
     onPickUserMedia: (android.net.Uri) -> Unit,
     onGenerateAiArt: () -> Unit,
+    onAutoPickVisual: () -> Unit,
     onClose: () -> Unit,
 ) {
     var headline by remember(scene.id) { mutableStateOf(scene.motionHeadline) }
@@ -931,6 +955,18 @@ private fun SceneEditorSheetContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
+                onClick = onAutoPickVisual,
+                enabled = !isUpdating,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("auto_pick_scene_visual_button"),
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Auto AI", maxLines = 1)
+            }
+
+            OutlinedButton(
                 onClick = {
                     singleMediaPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
@@ -942,8 +978,8 @@ private fun SceneEditorSheetContent(
                     .testTag("pick_scene_media_button"),
             ) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("My Clip")
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("My Clip", maxLines = 1)
             }
 
             OutlinedButton(
@@ -953,9 +989,9 @@ private fun SceneEditorSheetContent(
                     .weight(1f)
                     .testTag("generate_scene_ai_art_button"),
             ) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("AI Art")
+                Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("AI Art", maxLines = 1)
             }
         }
 

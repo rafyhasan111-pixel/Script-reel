@@ -3,7 +3,9 @@ package com.example.data.local
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.CreationMode
 import com.example.data.model.MotionTemplate
+import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
+import com.example.data.model.SceneVisualType
 import com.example.data.model.TransitionType
 import com.example.data.model.CustomVoiceMode
 import com.example.data.model.VideoProject
@@ -65,6 +67,10 @@ class ProjectRepository(private val dao: ScriptReelDao) {
                 clipIsVideo = scene.clipIsVideo,
                 voiceoverWavPath = scene.voiceoverWavPath,
                 userPickedUri = scene.userPickedUri,
+                recommendedVisualTypeName = scene.recommendedVisualType.name,
+                beatRoleName = scene.beatRole.name,
+                energyLevel = scene.energyLevel.coerceIn(1, 10),
+                visualReason = scene.visualReason,
             )
         }
         dao.saveProjectWithScenes(projectEntity, sceneEntities)
@@ -126,6 +132,12 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
                 clipIsVideo = entity.clipIsVideo,
                 voiceoverWavPath = entity.voiceoverWavPath,
                 userPickedUri = entity.userPickedUri,
+                recommendedVisualType = runCatching { SceneVisualType.valueOf(entity.recommendedVisualTypeName) }
+                    .getOrDefault(SceneVisualType.AI_ART),
+                beatRole = runCatching { SceneBeatRole.valueOf(entity.beatRoleName) }
+                    .getOrDefault(SceneBeatRole.BUILDUP),
+                energyLevel = entity.energyLevel.coerceIn(1, 10),
+                visualReason = entity.visualReason,
             )
         },
     )

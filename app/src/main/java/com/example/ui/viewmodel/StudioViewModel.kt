@@ -20,6 +20,7 @@ import com.example.data.model.CustomVoiceProfile
 import com.example.data.model.MotionTemplate
 import com.example.data.model.PromptPreset
 import com.example.data.model.SceneItem
+import com.example.data.model.SceneVisualType
 import com.example.data.model.ScriptPreset
 import com.example.data.model.TransitionType
 import com.example.data.model.VideoDurationTarget
@@ -149,7 +150,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceFeedbackMessage = MutableStateFlow<String?>(null)
     val voiceFeedbackMessage: StateFlow<String?> = _voiceFeedbackMessage.asStateFlow()
 
-    private val _visualSourceMode = MutableStateFlow(VisualSourceMode.AI_ART)
+    private val _visualSourceMode = MutableStateFlow(VisualSourceMode.SMART_MIX)
     val visualSourceMode: StateFlow<VisualSourceMode> = _visualSourceMode.asStateFlow()
 
     private val _showCaptions = MutableStateFlow(false)
@@ -361,7 +362,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (style.isDarkFramed) {
             _showCaptions.value = false
             _enableAmbientMusic.value = true
-            _visualSourceMode.value = VisualSourceMode.AI_ART
+            _visualSourceMode.value = VisualSourceMode.SMART_MIX
             _useAiGeneratedVisuals.value = true
             if (_activeCustomVoice.value == null) {
                 val suggested = if (style == VisualStyle.DARK_BOX_EDITION) VoicePersona.ALGENIB else VoicePersona.CHARON
@@ -724,7 +725,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun resolveVisualForScene(
         projectId: String,
         scene: SceneItem,
-        sceneIndex: Int,
         visualStyle: VisualStyle,
         aspectRatio: AspectRatioOption,
         visualSource: VisualSourceMode,
@@ -733,14 +733,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val wantAiArt = when (visualSource) {
             VisualSourceMode.AI_ART -> true
             VisualSourceMode.REAL_CLIPS -> false
-            VisualSourceMode.SMART_MIX -> sceneIndex % 2 == 0
+            VisualSourceMode.SMART_MIX -> scene.recommendedVisualType == SceneVisualType.AI_ART
         }
+
         if (wantAiArt) {
             val bmp = runCatching {
                 storyboardGenerator.generateSceneArtwork(
                     prompt = scene.aiImagePrompt,
                     aspectRatio = aspectRatio,
                     visualStyle = visualStyle,
+                    beatRole = scene.beatRole,
                 )
             }.getOrNull()
             if (bmp != null) {
@@ -748,10 +750,38 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 return scene.copy(
                     clipLocalPath = saved.absolutePath,
                     clipIsVideo = false,
+                    recommendedVisualType = SceneVisualType.AI_ART,
                 )
             }
+            // Fallback to a unique verified real clip if AI art fails or times out
+            return fetchVerifiedClip(projectId, scene, excludeUrls)
+        } else {
+            val matched = fetchVerifiedClip(projectId, scene, excludeUrls)
+            if (!matched.clipLocalPath.isNullOrBlank()) {
+                return matched.copy(recommendedVisualType = SceneVisualType.REAL_CLIP)
+            }
+            // Auto-upgrade to bespoke AI art when no real stock clip fits cleanly
+            if (visualSource == VisualSourceMode.SMART_MIX) {
+                val bmp = runCatching {
+                    storyboardGenerator.generateSceneArtwork(
+                        prompt = scene.aiImagePrompt,
+                        aspectRatio = aspectRatio,
+                        visualStyle = visualStyle,
+                        beatRole = scene.beatRole,
+                    )
+                }.getOrNull()
+                if (bmp != null) {
+                    val saved = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, bmp)
+                    return scene.copy(
+                        clipLocalPath = saved.absolutePath,
+                        clipIsVideo = false,
+                        recommendedVisualType = SceneVisualType.AI_ART,
+                        visualReason = "Upgraded to AI Art (no ideal stock clip)",
+                    )
+                }
+            }
+            return matched
         }
-        return fetchVerifiedClip(projectId, scene, excludeUrls)
     }
 
     fun generateCurrentMode() {
@@ -880,15 +910,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val finalScenes = mutableListOf<SceneItem>()
                 for ((idx, scene) in voicedScenes.withIndex()) {
                     val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
-                    val stepVerb = if (chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
-                        "Matching clip"
-                    } else {
-                        "Creating visual"
+                    val stepVerb = when (chosenVisualSource) {
+                        VisualSourceMode.REAL_CLIPS -> "Matching clip"
+                        VisualSourceMode.AI_ART -> "Creating AI art"
+                        VisualSourceMode.SMART_MIX -> "AI Director picking ${scene.beatRole.label.lowercase()} (${scene.recommendedVisualType.label})"
                     }
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "$stepVerb ${idx + 1} of ${voicedScenes.size}…",
+                        label = "$stepVerb • ${idx + 1}/${voicedScenes.size}…",
                         progress = pct,
                     )
                     val pickedUri = userClips.getOrNull(idx)?.toString()
@@ -900,7 +930,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         resolveVisualForScene(
                             projectId = projectId,
                             scene = scene,
-                            sceneIndex = idx,
                             visualStyle = chosenStyle,
                             aspectRatio = chosenRatio,
                             visualSource = chosenVisualSource,
@@ -1017,15 +1046,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val enrichedWithClips = mutableListOf<SceneItem>()
                 for ((idx, scene) in plan.scenes.withIndex()) {
                     val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
-                    val stepVerb = if (chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
-                        "Matching documentary clip"
-                    } else {
-                        "Creating visual"
+                    val stepVerb = when (chosenVisualSource) {
+                        VisualSourceMode.REAL_CLIPS -> "Matching documentary clip"
+                        VisualSourceMode.AI_ART -> "Creating AI art"
+                        VisualSourceMode.SMART_MIX -> "AI Director picking ${scene.beatRole.label.lowercase()} (${scene.recommendedVisualType.label})"
                     }
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 2,
                         totalSteps = 4,
-                        label = "$stepVerb ${idx + 1} of ${plan.scenes.size}…",
+                        label = "$stepVerb • ${idx + 1}/${plan.scenes.size}…",
                         progress = pct,
                     )
                     val pickedUri = userClips.getOrNull(idx)?.toString()
@@ -1038,7 +1067,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         resolveVisualForScene(
                             projectId = projectId,
                             scene = scene,
-                            sceneIndex = idx,
                             visualStyle = chosenStyle,
                             aspectRatio = chosenRatio,
                             visualSource = chosenVisualSource,
@@ -1268,6 +1296,43 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun autoPickVisualForScene(
+        project: VideoProject,
+        sceneId: String,
+    ) {
+        val scene = project.scenes.find { it.id == sceneId } ?: return
+        viewModelScope.launch {
+            _isSceneUpdating.value = true
+            try {
+                val otherUrls = project.scenes
+                    .filter { it.id != sceneId }
+                    .mapNotNull { it.clipThumbnailUrl }
+                    .toMutableSet()
+                val updatedScene = resolveVisualForScene(
+                    projectId = project.id,
+                    scene = scene,
+                    visualStyle = project.visualStyle,
+                    aspectRatio = project.aspectRatio,
+                    visualSource = VisualSourceMode.SMART_MIX,
+                    excludeUrls = otherUrls,
+                ).copy(userPickedUri = null)
+                val updatedProject = project.copy(
+                    scenes = project.scenes.map { if (it.id == sceneId) updatedScene else it },
+                    exportedMp4Path = null,
+                )
+                repository.saveProject(updatedProject)
+                _sceneEditMessage.value = "AI picked ${updatedScene.recommendedVisualType.label} for ${updatedScene.beatRole.label}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Auto visual pick failed", e)
+                _sceneEditMessage.value = e.localizedMessage ?: "Auto pick failed."
+            } finally {
+                _isSceneUpdating.value = false
+            }
+        }
+    }
+
     fun generateAiArtworkForScene(
         project: VideoProject,
         sceneId: String,
@@ -1280,6 +1345,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     prompt = scene.aiImagePrompt,
                     aspectRatio = project.aspectRatio,
                     visualStyle = project.visualStyle,
+                    beatRole = scene.beatRole,
                 )
                 val file = clipMatcherService.saveBitmapToSceneClip(project.id, sceneId, bitmap)
                 val updatedProject = project.copy(
@@ -1289,6 +1355,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 clipLocalPath = file.absolutePath,
                                 clipIsVideo = false,
                                 userPickedUri = null,
+                                recommendedVisualType = SceneVisualType.AI_ART,
                             )
                         } else {
                             item

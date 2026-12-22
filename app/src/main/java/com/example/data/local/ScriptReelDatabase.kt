@@ -72,6 +72,10 @@ data class SceneEntity(
     val clipIsVideo: Boolean,
     val voiceoverWavPath: String?,
     val userPickedUri: String?,
+    val recommendedVisualTypeName: String = "AI_ART",
+    val beatRoleName: String = "BUILDUP",
+    val energyLevel: Int = 5,
+    val visualReason: String = "",
 )
 
 data class ProjectWithScenes(
@@ -122,7 +126,7 @@ interface ScriptReelDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -171,6 +175,23 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN recommendedVisualTypeName TEXT NOT NULL DEFAULT 'AI_ART'"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN beatRoleName TEXT NOT NULL DEFAULT 'BUILDUP'"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN energyLevel INTEGER NOT NULL DEFAULT 5"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN visualReason TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -178,7 +199,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                     ScriptReelDatabase::class.java,
                     "scriptreel.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

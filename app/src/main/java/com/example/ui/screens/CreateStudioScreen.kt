@@ -752,9 +752,9 @@ fun CreateStudioScreen(
                         }
                         Text(
                             text = when (visualSourceMode) {
+                                VisualSourceMode.SMART_MIX -> "AI Director decides per line: picks bespoke AI Art for hooks/emotions/metaphors and Real Clips for proof/real-world beats."
                                 VisualSourceMode.AI_ART -> "Generates custom dark editorial / cinematic art per beat (auto-falls back to real clips if needed)."
                                 VisualSourceMode.REAL_CLIPS -> "Searches and stitches unique real stock video clips & footage per beat."
-                                VisualSourceMode.SMART_MIX -> "Blends bespoke AI art beats with matched real stock footage."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

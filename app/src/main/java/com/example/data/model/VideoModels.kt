@@ -217,9 +217,23 @@ enum class VisualStyle(
 }
 
 enum class VisualSourceMode(val label: String, val subtitle: String) {
+    SMART_MIX("Auto AI", "Smartly picks AI Art or Real Clip per beat"),
     AI_ART("AI Art", "Surreal / dark editorial art"),
     REAL_CLIPS("Real Clips", "Stock video footage"),
-    SMART_MIX("Smart Mix", "AI art + real clips"),
+}
+
+enum class SceneVisualType(val label: String) {
+    AI_ART("AI Art"),
+    REAL_CLIP("Real Clip"),
+}
+
+enum class SceneBeatRole(val label: String) {
+    HOOK("Hook"),
+    BUILDUP("Buildup"),
+    TENSION("Tension"),
+    PROOF("Proof"),
+    CLIMAX("Climax"),
+    OUTRO("Outro"),
 }
 
 enum class MotionTemplate(val label: String) {
@@ -273,6 +287,10 @@ data class SceneItem(
     val clipIsVideo: Boolean = false,
     val voiceoverWavPath: String? = null,
     val userPickedUri: String? = null,
+    val recommendedVisualType: SceneVisualType = SceneVisualType.AI_ART,
+    val beatRole: SceneBeatRole = SceneBeatRole.BUILDUP,
+    val energyLevel: Int = 5,
+    val visualReason: String = "",
 )
 
 data class VideoProject(
