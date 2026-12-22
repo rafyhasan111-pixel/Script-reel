@@ -1,8 +1,11 @@
 package com.example.data.local
 
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.BackgroundSoundCue
+import com.example.data.model.CameraMovement
 import com.example.data.model.CreationMode
 import com.example.data.model.MotionTemplate
+import com.example.data.model.NarrationEmotion
 import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
@@ -45,6 +48,10 @@ class ProjectRepository(private val dao: ScriptReelDao) {
             customVoiceModeName = project.customVoiceMode.name,
             showCaptions = project.showCaptions,
             enableAmbientMusic = project.enableAmbientMusic,
+            directorNotes = project.directorNotes,
+            isPower48Theme = project.isPower48Theme,
+            qcSummary = project.qcSummary,
+            voiceVolume = project.voiceVolume,
             exportedMp4Path = project.exportedMp4Path,
             createdAtMs = project.createdAtMs,
         )
@@ -73,6 +80,11 @@ class ProjectRepository(private val dao: ScriptReelDao) {
                 energyLevel = scene.energyLevel.coerceIn(1, 10),
                 visualReason = scene.visualReason,
                 psychologyAnimationName = scene.psychologyAnimation.name,
+                visualDescription = scene.visualDescription,
+                cameraMovementName = scene.cameraMovement.name,
+                backgroundSoundCueName = scene.backgroundSoundCue.name,
+                qcPassed = scene.qcPassed,
+                narrationEmotionName = scene.narrationEmotion.name,
             )
         }
         dao.saveProjectWithScenes(projectEntity, sceneEntities)
@@ -101,8 +113,7 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
             .getOrDefault(VisualStyle.KINETIC_NEON),
         voiceLanguage = runCatching { VoiceLanguageOption.valueOf(project.voiceLanguageName) }
             .getOrDefault(VoiceLanguageOption.AUTO),
-        voicePersona = runCatching { VoicePersona.valueOf(project.voicePersonaName) }
-            .getOrDefault(VoicePersona.KORE),
+        voicePersona = VoicePersona.fromStorage(project.voicePersonaName),
         speechRate = project.speechRate,
         speechPitch = project.speechPitch,
         detectedLocaleTag = project.detectedLocaleTag,
@@ -111,6 +122,10 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
             .getOrDefault(CustomVoiceMode.MATCH_VOICE_STYLE),
         showCaptions = project.showCaptions,
         enableAmbientMusic = project.enableAmbientMusic,
+        directorNotes = project.directorNotes,
+        isPower48Theme = project.isPower48Theme,
+        qcSummary = project.qcSummary,
+        voiceVolume = project.voiceVolume.coerceIn(0.4f, 1.5f),
         exportedMp4Path = project.exportedMp4Path,
         createdAtMs = project.createdAtMs,
         scenes = scenes.sortedBy { it.sceneIndex }.map { entity ->
@@ -142,6 +157,14 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
                 visualReason = entity.visualReason,
                 psychologyAnimation = runCatching { PsychologyAnimationType.valueOf(entity.psychologyAnimationName) }
                     .getOrDefault(PsychologyAnimationType.NONE),
+                visualDescription = entity.visualDescription,
+                cameraMovement = runCatching { CameraMovement.valueOf(entity.cameraMovementName) }
+                    .getOrDefault(CameraMovement.SLOW_ZOOM_IN),
+                backgroundSoundCue = runCatching { BackgroundSoundCue.valueOf(entity.backgroundSoundCueName) }
+                    .getOrDefault(BackgroundSoundCue.DARK_DRONE),
+                qcPassed = entity.qcPassed,
+                narrationEmotion = runCatching { NarrationEmotion.valueOf(entity.narrationEmotionName) }
+                    .getOrDefault(NarrationEmotion.SERIOUS),
             )
         },
     )

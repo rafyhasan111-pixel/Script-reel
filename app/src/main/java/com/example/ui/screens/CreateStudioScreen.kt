@@ -109,6 +109,7 @@ fun CreateStudioScreen(
     val selectedVoicePersona by viewModel.selectedVoicePersona.collectAsStateWithLifecycle()
     val speechRate by viewModel.speechRate.collectAsStateWithLifecycle()
     val speechPitch by viewModel.speechPitch.collectAsStateWithLifecycle()
+    val voiceEngineSettings by viewModel.voiceEngineSettings.collectAsStateWithLifecycle()
     val savedCustomVoices by viewModel.savedCustomVoices.collectAsStateWithLifecycle()
     val activeCustomVoice by viewModel.activeCustomVoice.collectAsStateWithLifecycle()
     val customVoiceMode by viewModel.customVoiceMode.collectAsStateWithLifecycle()
@@ -820,12 +821,25 @@ fun CreateStudioScreen(
                     }
                 }
 
-                // Voiceover & Custom Voice Studio (12 AI Voices + Upload/Record Custom Voice)
+                // R8 Documentary Studio Voice Engine (17 Real AI Voices + 48 Laws Mode + Custom Voice)
+                val recommendedVoices = androidx.compose.runtime.remember(
+                    creationMode,
+                    promptText,
+                    scriptText,
+                    visualStyle,
+                    voiceLanguage,
+                    voiceToneStyle,
+                    voiceEngineSettings.is48LawsCinematicMode,
+                ) {
+                    viewModel.recommendedVoicesForCurrentInput()
+                }
                 VoiceStudioSection(
                     voiceLanguage = voiceLanguage,
                     selectedPersona = selectedVoicePersona,
+                    recommendedVoices = recommendedVoices,
                     speechRate = speechRate,
                     speechPitch = speechPitch,
+                    engineSettings = voiceEngineSettings,
                     savedCustomVoices = savedCustomVoices,
                     activeCustomVoice = activeCustomVoice,
                     customVoiceMode = customVoiceMode,
@@ -837,6 +851,13 @@ fun CreateStudioScreen(
                     onPreviewPersona = viewModel::previewVoice,
                     onSpeechRateChange = viewModel::setSpeechRate,
                     onSpeechPitchChange = viewModel::setSpeechPitch,
+                    onToggle48LawsMode = viewModel::set48LawsCinematicMode,
+                    onVoiceVolumeChange = viewModel::setVoiceVolume,
+                    onEmotionIntensityChange = viewModel::setEmotionIntensity,
+                    onPauseDurationChange = viewModel::setPauseDurationMs,
+                    onPronunciationHintChange = viewModel::setPronunciationHint,
+                    onNaturalSpeechModeChange = viewModel::setNaturalSpeechMode,
+                    onDramaticDeliveryModeChange = viewModel::setDramaticDeliveryMode,
                     onSelectCustomVoiceMode = viewModel::setCustomVoiceMode,
                     onImportCustomVoiceUri = viewModel::importCustomVoiceUri,
                     onRecordedCustomVoiceFile = viewModel::addRecordedCustomVoice,

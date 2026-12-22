@@ -94,8 +94,11 @@ import com.example.R
 import com.example.data.media.DarkAmbientAudioBed
 import com.example.data.media.MotionGraphicsRenderer
 import com.example.data.media.PsychologyAnimations
+import com.example.data.model.BackgroundSoundCue
+import com.example.data.model.CameraMovement
 import com.example.data.model.CustomVoiceMode
 import com.example.data.model.MotionTemplate
+import com.example.data.model.NarrationEmotion
 import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
 import com.example.data.model.TransitionType
@@ -261,6 +264,8 @@ fun VideoPreviewScreen(
                     mediaPlayer.prepare()
                     directPlayerPreparedPath = path
                 }
+                val previewVol = currentProject.voiceVolume.coerceIn(0.4f, 1.0f)
+                mediaPlayer.setVolume(previewVol, previewVol)
                 val targetMs = playheadMs.toInt().coerceIn(0, (mediaPlayer.duration - 100).coerceAtLeast(0))
                 if (kotlin.math.abs(mediaPlayer.currentPosition - targetMs) > 600 || !mediaPlayer.isPlaying) {
                     mediaPlayer.seekTo(targetMs)
@@ -278,6 +283,8 @@ fun VideoPreviewScreen(
                 runCatching {
                     mediaPlayer.reset()
                     mediaPlayer.setDataSource(wavPath)
+                    val previewVol = currentProject.voiceVolume.coerceIn(0.4f, 1.0f)
+                    mediaPlayer.setVolume(previewVol, previewVol)
                     mediaPlayer.prepare()
                     mediaPlayer.start()
                 }.onFailure {
@@ -505,6 +512,64 @@ fun VideoPreviewScreen(
                     },
                 )
 
+                // AI Director Analysis & Quality Control Summary
+                if (currentProject.directorNotes.isNotBlank() || currentProject.qcSummary.isNotBlank()) {
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (currentProject.isPower48Theme) Color(0xFFD4AF37).copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "AI Director & QC Plan",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                if (currentProject.isPower48Theme) {
+                                    Surface(
+                                        color = Color(0xFF0A162C),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.7f)),
+                                    ) {
+                                        Text(
+                                            text = "48 Laws Navy",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFD4AF37),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            if (currentProject.directorNotes.isNotBlank()) {
+                                Text(
+                                    text = currentProject.directorNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (currentProject.qcSummary.isNotBlank()) {
+                                Text(
+                                    text = currentProject.qcSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Scene Storyboard Cards (Tap any scene to jump or edit!)
                 Text(
                     text = "Storyboard Scenes (Tap to jump, Edit to customize clip/motion)",
@@ -557,7 +622,7 @@ fun VideoPreviewScreen(
                 scene = targetScene,
                 clipSearchState = clipSearchState,
                 isUpdating = isSceneUpdating,
-                onSaveDetails = { headline, sub, narration, template, transition, psychAnim ->
+                onSaveDetails = { headline, sub, narration, template, transition, psychAnim, camera, soundCue, emotion ->
                     viewModel.updateSceneDetails(
                         project = currentProject,
                         sceneId = targetScene.id,
@@ -567,6 +632,9 @@ fun VideoPreviewScreen(
                         motionTemplate = template,
                         transitionType = transition,
                         psychologyAnimation = psychAnim,
+                        cameraMovement = camera,
+                        backgroundSoundCue = soundCue,
+                        narrationEmotion = emotion,
                     )
                 },
                 onSearchClips = { query -> viewModel.searchClipsForScene(query) },
@@ -821,15 +889,22 @@ private fun SceneTimelineCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (scene.visualReason.isNotBlank()) {
+                if (scene.visualDescription.isNotBlank()) {
                     Text(
-                        text = "AI: ${scene.visualReason}",
+                        text = scene.visualDescription,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Text(
+                    text = "${scene.narrationEmotion.label} • ${scene.cameraMovement.label} • ${scene.backgroundSoundCue.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             IconButton(
@@ -852,7 +927,7 @@ private fun SceneEditorSheetContent(
     scene: SceneItem,
     clipSearchState: ClipSearchState,
     isUpdating: Boolean,
-    onSaveDetails: (String, String, String, MotionTemplate, TransitionType, PsychologyAnimationType) -> Unit,
+    onSaveDetails: (String, String, String, MotionTemplate, TransitionType, PsychologyAnimationType, CameraMovement, BackgroundSoundCue, NarrationEmotion) -> Unit,
     onSearchClips: (String) -> Unit,
     onSelectClipCandidate: (com.example.data.model.ClipCandidate) -> Unit,
     onPickUserMedia: (android.net.Uri) -> Unit,
@@ -865,6 +940,9 @@ private fun SceneEditorSheetContent(
     var narration by remember(scene.id) { mutableStateOf(scene.narrationText) }
     var motionTemplate by remember(scene.id) { mutableStateOf(scene.motionTemplate) }
     var transitionType by remember(scene.id) { mutableStateOf(scene.transitionType) }
+    var cameraMovement by remember(scene.id) { mutableStateOf(scene.cameraMovement) }
+    var backgroundSoundCue by remember(scene.id) { mutableStateOf(scene.backgroundSoundCue) }
+    var narrationEmotion by remember(scene.id) { mutableStateOf(scene.narrationEmotion) }
     var psychAnimation by remember(scene.id) {
         mutableStateOf(
             PsychologyAnimations.resolveForScene(
@@ -966,6 +1044,40 @@ private fun SceneEditorSheetContent(
             }
         }
 
+        Text("Camera Movement", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CameraMovement.entries.forEach { cam ->
+                FilterChip(
+                    selected = cam == cameraMovement,
+                    onClick = { cameraMovement = cam },
+                    label = { Text(cam.label) },
+                    modifier = Modifier.testTag("camera_move_chip_${cam.name.lowercase()}"),
+                )
+            }
+        }
+
+        Text("Background Sound Cue", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BackgroundSoundCue.entries.forEach { cue ->
+                FilterChip(
+                    selected = cue == backgroundSoundCue,
+                    onClick = { backgroundSoundCue = cue },
+                    label = { Text(cue.label) },
+                    modifier = Modifier.testTag("sound_cue_chip_${cue.name.lowercase()}"),
+                )
+            }
+        }
+
         Text("Psych Animation", style = MaterialTheme.typography.labelMedium)
         Row(
             modifier = Modifier
@@ -983,9 +1095,36 @@ private fun SceneEditorSheetContent(
             }
         }
 
+        Text("Narration Emotion", style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NarrationEmotion.entries.forEach { emotion ->
+                FilterChip(
+                    selected = emotion == narrationEmotion,
+                    onClick = { narrationEmotion = emotion },
+                    label = { Text(emotion.label) },
+                    modifier = Modifier.testTag("emotion_chip_${emotion.name.lowercase()}"),
+                )
+            }
+        }
+
         Button(
             onClick = {
-                onSaveDetails(headline, subtitle, narration, motionTemplate, transitionType, psychAnimation)
+                onSaveDetails(
+                    headline,
+                    subtitle,
+                    narration,
+                    motionTemplate,
+                    transitionType,
+                    psychAnimation,
+                    cameraMovement,
+                    backgroundSoundCue,
+                    narrationEmotion,
+                )
                 onClose()
             },
             enabled = !isUpdating,

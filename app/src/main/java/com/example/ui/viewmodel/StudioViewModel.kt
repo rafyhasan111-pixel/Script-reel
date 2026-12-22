@@ -13,11 +13,14 @@ import com.example.data.media.ClipMatcherService
 import com.example.data.media.Mp4Exporter
 import com.example.data.media.VoiceoverSynthesizer
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.BackgroundSoundCue
+import com.example.data.model.CameraMovement
 import com.example.data.model.ClipCandidate
 import com.example.data.model.CreationMode
 import com.example.data.model.CustomVoiceMode
 import com.example.data.model.CustomVoiceProfile
 import com.example.data.model.MotionTemplate
+import com.example.data.model.NarrationEmotion
 import com.example.data.model.PromptPreset
 import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
@@ -28,6 +31,7 @@ import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VideoProject
 import com.example.data.model.VisualSourceMode
 import com.example.data.model.VisualStyle
+import com.example.data.model.VoiceEngineSettings
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoicePersona
 import com.example.data.model.VoiceToneStyle
@@ -123,14 +127,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceLanguage = MutableStateFlow(VoiceLanguageOption.AUTO)
     val voiceLanguage: StateFlow<VoiceLanguageOption> = _voiceLanguage.asStateFlow()
 
-    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.ALGENIB)
+    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.DEEP_CINEMATIC_MALE)
     val selectedVoicePersona: StateFlow<VoicePersona> = _selectedVoicePersona.asStateFlow()
 
-    private val _speechRate = MutableStateFlow(1.0f)
+    private val _speechRate = MutableStateFlow(0.94f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
-    private val _speechPitch = MutableStateFlow(1.0f)
+    private val _speechPitch = MutableStateFlow(0.92f)
     val speechPitch: StateFlow<Float> = _speechPitch.asStateFlow()
+
+    private val _voiceEngineSettings = MutableStateFlow(VoiceEngineSettings())
+    val voiceEngineSettings: StateFlow<VoiceEngineSettings> = _voiceEngineSettings.asStateFlow()
 
     // Custom Voice Studio state
     private val _savedCustomVoices = MutableStateFlow<List<CustomVoiceProfile>>(emptyList())
@@ -195,7 +202,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             prompt = "কেউ তোমাকে বারবার বোকা বললে সাইকোলজিক্যাল লেবেলিং ইফেক্ট কীভাবে কাজ করে এবং কীভাবে চালাক হয়ে নিজের আত্মবিশ্বাস ধরে রাখবে",
             style = VisualStyle.DARK_BOX_EDITION,
             visualSource = VisualSourceMode.AI_ART,
-            preferredPersona = VoicePersona.ALGENIB,
+            preferredPersona = VoicePersona.DARK_MYSTERIOUS_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
         ),
@@ -206,9 +213,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             duration = VideoDurationTarget.AUTO_SCRIPT,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             prompt = "The 48 Laws of Power এর Law 7: অন্যকে দিয়ে কাজ করিয়ে নাও কিন্তু ক্রেডিট সবসময় নিজের রাখো — একটি ডার্ক সিনেম্যাটিক বাংলা ভিডিও",
-            style = VisualStyle.DARK_VIRAL_FRAME,
+            style = VisualStyle.POWER_48_LAWS,
             visualSource = VisualSourceMode.AI_ART,
-            preferredPersona = VoicePersona.CHARON,
+            preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
         ),
@@ -221,7 +228,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             prompt = "মহাকাশের ব্ল্যাক হোল এবং নক্ষত্রের জন্ম নিয়ে একটি রোমাঞ্চকর ডকুমেন্টারি ভিডিও তৈরি করো",
             style = VisualStyle.DARK_VIRAL_FRAME,
             visualSource = VisualSourceMode.AI_ART,
-            preferredPersona = VoicePersona.CHARON,
+            preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
             showCaptions = true,
             enableAmbientMusic = true,
         ),
@@ -258,7 +265,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             style = VisualStyle.DARK_BOX_EDITION,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             visualSource = VisualSourceMode.AI_ART,
-            preferredPersona = VoicePersona.ALGENIB,
+            preferredPersona = VoicePersona.DARK_MYSTERIOUS_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
             script = "কেউ তোমাকে বোকা বলেছে, আর তুমি সত্যিই নিজেকে বোকা ভাবতে শুরু করেছো? তাহলে সাবধান! কারণ তোমার সঙ্গে একটা সাইকোলজিক্যাল গেম খেলা হচ্ছে। সাইকোলজিতে একে বলা হয় লেবেলিং ইফেক্ট। মনে রেখো, কেউ তোমাকে কী নামে ডাকছে সেটাই তোমার পরিচয় নয়।",
@@ -266,10 +273,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         ScriptPreset(
             label = "The Laws 7/48",
             languageHint = VoiceLanguageOption.BENGALI_BD,
-            style = VisualStyle.DARK_VIRAL_FRAME,
+            style = VisualStyle.POWER_48_LAWS,
             ratio = AspectRatioOption.PORTRAIT_9_16,
             visualSource = VisualSourceMode.AI_ART,
-            preferredPersona = VoicePersona.CHARON,
+            preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
             script = "ভাবো এটা কেমন হবে যে কাজ অন্য মানুষ করবে, নাম টাকা পাওয়ার সবকিছুই তোমার হবে। এটাই হলো ল নাম্বার সেভেন। তুমি একটু লক্ষ্য করলেই দেখতে পারবে, একা মানুষ কোনোদিনও জিনিয়াস হতে পারে না। জিনিয়াস তো সেই যে অন্যের স্কিল আর ট্যালেন্টকে নিজের করে ব্যবহার করতে জানে।",
@@ -367,7 +374,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _visualSourceMode.value = VisualSourceMode.AI_ART
             _useAiGeneratedVisuals.value = true
             if (_activeCustomVoice.value == null) {
-                val suggested = if (style == VisualStyle.DARK_BOX_EDITION) VoicePersona.ALGENIB else VoicePersona.CHARON
+                val suggested = if (style == VisualStyle.DARK_BOX_EDITION) {
+                    VoicePersona.DARK_MYSTERIOUS_MALE
+                } else {
+                    VoicePersona.DEEP_CINEMATIC_MALE
+                }
                 _selectedVoicePersona.value = suggested
                 _speechRate.value = suggested.defaultRate
                 _speechPitch.value = suggested.defaultPitch
@@ -394,6 +405,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _voiceLanguage.value = lang
     }
 
+    fun set48LawsCinematicMode(enabled: Boolean) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            is48LawsCinematicMode = enabled,
+            emotionIntensity = if (enabled) 0.90f else 0.72f,
+            pauseDurationMs = if (enabled) 650 else 420,
+            naturalSpeechMode = true,
+            dramaticDeliveryMode = enabled,
+        )
+        if (enabled) {
+            if (_activeCustomVoice.value == null &&
+                _selectedVoicePersona.value != VoicePersona.DEEP_CINEMATIC_MALE &&
+                _selectedVoicePersona.value != VoicePersona.DARK_MYSTERIOUS_MALE
+            ) {
+                _selectedVoicePersona.value = VoicePersona.DEEP_CINEMATIC_MALE
+            }
+            _speechRate.value = 0.90f
+            _speechPitch.value = 0.88f
+            _voiceToneStyle.value = VoiceToneStyle.DOCUMENTARY
+            _enableAmbientMusic.value = true
+            _visualStyle.value = VisualStyle.POWER_48_LAWS
+            _voiceFeedbackMessage.value = "48 Laws Cinematic Mode active: deep dark narration, dramatic pauses & orchestral ambience."
+        }
+    }
+
+    fun setVoiceVolume(volume: Float) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            voiceVolume = volume.coerceIn(0.4f, 1.4f)
+        )
+    }
+
+    fun setEmotionIntensity(intensity: Float) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            emotionIntensity = intensity.coerceIn(0.1f, 1.0f)
+        )
+    }
+
+    fun setPauseDurationMs(ms: Int) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            pauseDurationMs = ms.coerceIn(150, 1200)
+        )
+    }
+
+    fun setPronunciationHint(hint: String) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            pronunciationHint = hint.take(240)
+        )
+    }
+
+    fun setNaturalSpeechMode(enabled: Boolean) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            naturalSpeechMode = enabled
+        )
+    }
+
+    fun setDramaticDeliveryMode(enabled: Boolean) {
+        _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+            dramaticDeliveryMode = enabled
+        )
+    }
+
+    fun recommendedVoicesForCurrentInput(): List<VoicePersona> {
+        val text = if (_creationMode.value == CreationMode.PROMPT_TO_VOICE_CLIPS) {
+            _promptText.value
+        } else {
+            _scriptText.value
+        }
+        val settings = _voiceEngineSettings.value
+        val isPower48 = settings.is48LawsCinematicMode ||
+            _visualStyle.value == VisualStyle.POWER_48_LAWS ||
+            StoryboardGenerator.detectPower48Laws(text)
+        return when {
+            isPower48 -> listOf(VoicePersona.DEEP_CINEMATIC_MALE, VoicePersona.DARK_MYSTERIOUS_MALE)
+            _voiceLanguage.value == VoiceLanguageOption.ENGLISH_GB ->
+                listOf(VoicePersona.BRITISH_DOCUMENTARY_MALE, VoicePersona.BRITISH_DOCUMENTARY_FEMALE)
+            _voiceLanguage.value == VoiceLanguageOption.ENGLISH_US ->
+                listOf(VoicePersona.DEEP_CINEMATIC_MALE, VoicePersona.AMERICAN_DOCUMENTARY_MALE)
+            _voiceToneStyle.value == VoiceToneStyle.CALM ->
+                listOf(VoicePersona.CALM_NARRATOR_MALE, VoicePersona.CALM_NARRATOR_FEMALE)
+            else -> listOf(VoicePersona.DEEP_CINEMATIC_MALE, VoicePersona.DARK_MYSTERIOUS_MALE)
+        }
+    }
+
     fun selectVoicePersona(persona: VoicePersona) {
         _selectedVoicePersona.value = persona
         _activeCustomVoice.value = null
@@ -401,26 +494,45 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _speechPitch.value = persona.defaultPitch
     }
 
+    fun stopVoicePreview() {
+        voiceoverSynthesizer.stopAudioPreview()
+        _previewingVoiceId.value = null
+    }
+
     fun previewVoice(persona: VoicePersona, previewLocaleOverride: String? = null) {
+        if (_previewingVoiceId.value == persona.name) {
+            stopVoicePreview()
+            return
+        }
         viewModelScope.launch {
             _previewingVoiceId.value = persona.name
             try {
+                val settings = _voiceEngineSettings.value
                 val localeTag = previewLocaleOverride ?: if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
-                    "en-US"
+                    persona.accentHint.ifBlank { "bn-BD" }
                 } else {
                     _voiceLanguage.value.localeTag
                 }
                 val usedAiVoice = voiceoverSynthesizer.previewPersonaVoice(
                     persona = persona,
                     localeTag = localeTag,
-                    speechRate = persona.defaultRate,
-                    speechPitch = persona.defaultPitch,
+                    speechRate = if (persona == _selectedVoicePersona.value) _speechRate.value else persona.defaultRate,
+                    speechPitch = if (persona == _selectedVoicePersona.value) _speechPitch.value else persona.defaultPitch,
+                    engineSettings = settings,
+                    emotion = if (settings.is48LawsCinematicMode) NarrationEmotion.MYSTERIOUS else NarrationEmotion.SERIOUS,
                 )
-                val langLabel = if (localeTag.startsWith("bn", ignoreCase = true)) "বাংলা" else "English"
+                val langLabel = when {
+                    localeTag.startsWith("bn-IN", ignoreCase = true) -> "বাংলা (IN)"
+                    localeTag.startsWith("bn", ignoreCase = true) -> "বাংলা (BD)"
+                    localeTag.startsWith("en-GB", ignoreCase = true) -> "English (UK)"
+                    localeTag.startsWith("hi", ignoreCase = true) -> "Hindi"
+                    localeTag.startsWith("ar", ignoreCase = true) -> "Arabic"
+                    else -> "English (US)"
+                }
                 _voiceFeedbackMessage.value = if (usedAiVoice) {
-                    "${persona.displayName} • Real AI Studio Voice ($langLabel)"
+                    "${persona.displayName} • Real AI (${persona.geminiVoiceName}) • $langLabel"
                 } else {
-                    "${persona.displayName} • Using device TTS fallback ($langLabel)"
+                    "${persona.displayName} • Device TTS fallback ($langLabel)"
                 }
             } finally {
                 _previewingVoiceId.value = null
@@ -562,14 +674,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun previewCustomVoice(profile: CustomVoiceProfile, previewLocaleOverride: String? = null) {
+        if (_previewingVoiceId.value == profile.id) {
+            stopVoicePreview()
+            return
+        }
         viewModelScope.launch {
             _previewingVoiceId.value = profile.id
             try {
+                val settings = _voiceEngineSettings.value
                 if (profile.mode == CustomVoiceMode.DIRECT_NARRATION) {
-                    voiceoverSynthesizer.playAudioFile(File(profile.audioPath))
+                    voiceoverSynthesizer.playAudioFile(File(profile.audioPath), settings.voiceVolume)
                 } else {
                     val localeTag = previewLocaleOverride ?: if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
-                        "en-US"
+                        "bn-BD"
                     } else {
                         _voiceLanguage.value.localeTag
                     }
@@ -579,6 +696,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         speechRate = profile.matchedRate,
                         speechPitch = profile.matchedPitch,
                         styleDirection = profile.stylePromptHint,
+                        engineSettings = settings,
+                        emotion = if (settings.is48LawsCinematicMode) NarrationEmotion.MYSTERIOUS else NarrationEmotion.SERIOUS,
                     )
                 }
             } finally {
@@ -838,6 +957,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val chosenVoice = _voiceLanguage.value
         val chosenRate = _speechRate.value
         val chosenPitch = _speechPitch.value
+        val chosenEngineSettings = _voiceEngineSettings.value
         val targetSeconds = _targetDurationSeconds.value
         val chosenTone = _voiceToneStyle.value
         val userClips = _attachedClipUris.value
@@ -909,6 +1029,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 label = "Voicing segment ${idx + 1} of ${plan.scenes.size} (${activePersona.displayName})…",
                                 progress = pct,
                             )
+                            val effectiveEngine = chosenEngineSettings.copy(
+                                is48LawsCinematicMode = chosenEngineSettings.is48LawsCinematicMode || plan.isPower48Theme,
+                            )
                             val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
                                 projectId = projectId,
                                 sceneId = scene.id,
@@ -919,6 +1042,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 fallbackDurationMs = scene.durationMs,
                                 persona = activePersona,
                                 styleDirection = styleDirection,
+                                emotion = scene.narrationEmotion,
+                                engineSettings = effectiveEngine,
                             )
                             add(
                                 scene.copy(
@@ -937,11 +1062,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.72f,
                 )
 
+                val effectiveStyle = plan.resolvedVisualStyle
+                val effectiveSource = if (plan.isPower48Theme && chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
+                    VisualSourceMode.AI_ART
+                } else {
+                    chosenVisualSource
+                }
                 val usedClipUrls = mutableSetOf<String>()
                 val finalScenes = mutableListOf<SceneItem>()
                 for ((idx, scene) in voicedScenes.withIndex()) {
                     val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
-                    val stepVerb = when (chosenVisualSource) {
+                    val stepVerb = when (effectiveSource) {
                         VisualSourceMode.REAL_CLIPS -> "Matching clip"
                         VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
                         VisualSourceMode.AI_ART -> "Creating AI art"
@@ -962,9 +1093,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         resolveVisualForScene(
                             projectId = projectId,
                             scene = scene,
-                            visualStyle = chosenStyle,
+                            visualStyle = effectiveStyle,
                             aspectRatio = chosenRatio,
-                            visualSource = chosenVisualSource,
+                            visualSource = effectiveSource,
                             excludeUrls = usedClipUrls,
                         )
                     )
@@ -973,8 +1104,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 4,
                     totalSteps = 4,
-                    label = "Assembling voice-synced viral video timeline…",
+                    label = "Running quality control & syncing timeline…",
                     progress = 0.96f,
+                )
+
+                val (qcScenes, qcSummary) = StoryboardGenerator.runQualityControl(
+                    scenes = finalScenes,
+                    isPower48Theme = plan.isPower48Theme,
                 )
 
                 val project = VideoProject(
@@ -984,17 +1120,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     script = plan.assembledScript,
                     creationMode = CreationMode.PROMPT_TO_VOICE_CLIPS,
                     aspectRatio = chosenRatio,
-                    visualStyle = chosenStyle,
+                    visualStyle = effectiveStyle,
                     voiceLanguage = chosenVoice,
                     voicePersona = activePersona,
                     speechRate = chosenRate,
                     speechPitch = chosenPitch,
+                    voiceVolume = chosenEngineSettings.voiceVolume,
                     detectedLocaleTag = plan.detectedLocaleTag,
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
                     showCaptions = chosenShowCaptions,
-                    enableAmbientMusic = chosenAmbient,
-                    scenes = finalScenes,
+                    enableAmbientMusic = chosenAmbient || plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    directorNotes = plan.directorNotes,
+                    isPower48Theme = plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    qcSummary = qcSummary,
+                    scenes = qcScenes,
                 )
                 repository.saveProject(project)
                 _generationState.value = GenerationState.Ready(projectId)
@@ -1032,6 +1172,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val chosenVoice = _voiceLanguage.value
         val chosenRate = _speechRate.value
         val chosenPitch = _speechPitch.value
+        val chosenEngineSettings = _voiceEngineSettings.value
         val userClips = _attachedClipUris.value
         val customVoice = _activeCustomVoice.value
         val activeMode = _customVoiceMode.value
@@ -1074,11 +1215,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.45f,
                 )
 
+                val effectiveStyle = plan.resolvedVisualStyle
+                val effectiveSource = if (plan.isPower48Theme && chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
+                    VisualSourceMode.AI_ART
+                } else {
+                    chosenVisualSource
+                }
                 val usedClipUrls = mutableSetOf<String>()
                 val enrichedWithClips = mutableListOf<SceneItem>()
                 for ((idx, scene) in plan.scenes.withIndex()) {
                     val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
-                    val stepVerb = when (chosenVisualSource) {
+                    val stepVerb = when (effectiveSource) {
                         VisualSourceMode.REAL_CLIPS -> "Matching documentary clip"
                         VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
                         VisualSourceMode.AI_ART -> "Creating AI art"
@@ -1100,9 +1247,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         resolveVisualForScene(
                             projectId = projectId,
                             scene = scene,
-                            visualStyle = chosenStyle,
+                            visualStyle = effectiveStyle,
                             aspectRatio = chosenRatio,
-                            visualSource = chosenVisualSource,
+                            visualSource = effectiveSource,
                             excludeUrls = usedClipUrls,
                         )
                     )
@@ -1128,6 +1275,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         progress = 0.78f,
                     )
                     mutableListOf<SceneItem>().apply {
+                        val effectiveEngine = chosenEngineSettings.copy(
+                            is48LawsCinematicMode = chosenEngineSettings.is48LawsCinematicMode || plan.isPower48Theme,
+                        )
                         for (scene in enrichedWithClips) {
                             val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
                                 projectId = projectId,
@@ -1139,6 +1289,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 fallbackDurationMs = scene.durationMs,
                                 persona = activePersona,
                                 styleDirection = styleDirection,
+                                emotion = scene.narrationEmotion,
+                                engineSettings = effectiveEngine,
                             )
                             add(
                                 scene.copy(
@@ -1153,8 +1305,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 4,
                     totalSteps = 4,
-                    label = "Finalizing motion-graphics studio timeline…",
+                    label = "Running quality control & finalizing timeline…",
                     progress = 0.95f,
+                )
+
+                val (qcScenes, qcSummary) = StoryboardGenerator.runQualityControl(
+                    scenes = finalScenes,
+                    isPower48Theme = plan.isPower48Theme,
                 )
 
                 val project = VideoProject(
@@ -1164,17 +1321,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     script = rawScript,
                     creationMode = CreationMode.SCRIPT_TO_MOTION,
                     aspectRatio = chosenRatio,
-                    visualStyle = chosenStyle,
+                    visualStyle = effectiveStyle,
                     voiceLanguage = chosenVoice,
                     voicePersona = activePersona,
                     speechRate = chosenRate,
                     speechPitch = chosenPitch,
+                    voiceVolume = chosenEngineSettings.voiceVolume,
                     detectedLocaleTag = plan.detectedLocaleTag,
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
                     showCaptions = chosenShowCaptions,
-                    enableAmbientMusic = chosenAmbient,
-                    scenes = finalScenes,
+                    enableAmbientMusic = chosenAmbient || plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    directorNotes = plan.directorNotes,
+                    isPower48Theme = plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    qcSummary = qcSummary,
+                    scenes = qcScenes,
                 )
                 repository.saveProject(project)
                 _generationState.value = GenerationState.Ready(projectId)
@@ -1201,15 +1362,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         motionTemplate: MotionTemplate,
         transitionType: TransitionType,
         psychologyAnimation: PsychologyAnimationType,
+        cameraMovement: CameraMovement,
+        backgroundSoundCue: BackgroundSoundCue,
+        narrationEmotion: NarrationEmotion,
     ) {
         viewModelScope.launch {
             _isSceneUpdating.value = true
             try {
                 val target = project.scenes.find { it.id == sceneId } ?: return@launch
                 val narrationChanged = target.narrationText != narration.trim()
+                val emotionChanged = target.narrationEmotion != narrationEmotion
                 val isDirect = project.customVoiceMode == CustomVoiceMode.DIRECT_NARRATION &&
                     !project.customVoiceAudioPath.isNullOrBlank()
-                val updatedScene = if (narrationChanged && narration.isNotBlank() && !isDirect) {
+                val updatedScene = if ((narrationChanged || emotionChanged) && narration.isNotBlank() && !isDirect) {
+                    val effectiveEngine = _voiceEngineSettings.value.copy(
+                        is48LawsCinematicMode = project.isPower48Theme || _voiceEngineSettings.value.is48LawsCinematicMode,
+                        voiceVolume = project.voiceVolume,
+                    )
                     val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
                         projectId = project.id,
                         sceneId = target.id,
@@ -1220,6 +1389,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         fallbackDurationMs = target.durationMs,
                         persona = project.voicePersona,
                         styleDirection = project.voicePersona.stylePromptHint,
+                        emotion = narrationEmotion,
+                        engineSettings = effectiveEngine,
                     )
                     target.copy(
                         motionHeadline = headline.trim(),
@@ -1228,6 +1399,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         motionTemplate = motionTemplate,
                         transitionType = transitionType,
                         psychologyAnimation = psychologyAnimation,
+                        cameraMovement = cameraMovement,
+                        backgroundSoundCue = backgroundSoundCue,
+                        narrationEmotion = narrationEmotion,
                         voiceoverWavPath = audio.wavFile?.absolutePath,
                         durationMs = audio.durationMs,
                     )
@@ -1239,11 +1413,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         motionTemplate = motionTemplate,
                         transitionType = transitionType,
                         psychologyAnimation = psychologyAnimation,
+                        cameraMovement = cameraMovement,
+                        backgroundSoundCue = backgroundSoundCue,
+                        narrationEmotion = narrationEmotion,
                     )
                 }
 
+                val updatedScenes = project.scenes.map { if (it.id == sceneId) updatedScene else it }
+                val (qcScenes, qcSummary) = StoryboardGenerator.runQualityControl(
+                    scenes = updatedScenes,
+                    isPower48Theme = project.isPower48Theme,
+                )
                 val updatedProject = project.copy(
-                    scenes = project.scenes.map { if (it.id == sceneId) updatedScene else it },
+                    scenes = qcScenes,
+                    qcSummary = qcSummary,
                     exportedMp4Path = null,
                 )
                 repository.saveProject(updatedProject)

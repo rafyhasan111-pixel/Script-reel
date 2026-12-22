@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.media.PsychologyAnimations
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.BackgroundSoundCue
+import com.example.data.model.CameraMovement
 import com.example.data.model.MotionTemplate
+import com.example.data.model.NarrationEmotion
 import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
@@ -64,6 +67,10 @@ data class StoryboardPlan(
     val detectedLocaleTag: String,
     val assembledScript: String,
     val scenes: List<SceneItem>,
+    val directorNotes: String = "",
+    val isPower48Theme: Boolean = false,
+    val resolvedVisualStyle: VisualStyle = VisualStyle.DARK_BOX_EDITION,
+    val qcSummary: String = "",
 )
 
 data class CustomVoiceAnalysis(
@@ -83,12 +90,21 @@ class StoryboardGenerator {
             "detectedLocaleTag" to Schema.string(
                 description = "BCP-47 locale tag of the script narration, such as en-US, bn-BD, or hi-IN"
             ),
+            "directorNotes" to Schema.string(
+                description = "Concise 1-2 sentence full-script analysis summarizing overall meaning, dominant emotion, historical/psychological context, and visual direction plan"
+            ),
+            "isPower48Theme" to Schema.boolean(
+                description = "True if the script relates to The 48 Laws of Power by Robert Greene, power dynamics, royal/historical strategy, kings, emperors, political manipulation, or Machiavellian psychology"
+            ),
             "scenes" to Schema.array(
-                description = "Sequential scenes covering the full requested duration and narration",
+                description = "Sequential scenes covering the full requested duration and narration without dropping or altering meaning",
                 items = Schema.obj(
                     properties = mapOf(
                         "narrationText" to Schema.string(
-                            description = "Spoken voiceover line or paragraph for this scene in the target language"
+                            description = "Exact spoken voiceover sentence or segment for this scene in the original script language"
+                        ),
+                        "visualDescription" to Schema.string(
+                            description = "Clear 1-sentence visual description proving exactly how the visual represents this narration line"
                         ),
                         "motionHeadline" to Schema.string(
                             description = "Bold 2 to 5 word headline shown on screen"
@@ -102,26 +118,34 @@ class StoryboardGenerator {
                         ),
                         "transitionType" to Schema.enumeration(
                             values = TransitionType.entries.map { it.name },
-                            description = "Visual transition into this scene"
+                            description = "Smooth cinematic transition into this scene"
+                        ),
+                        "cameraMovement" to Schema.enumeration(
+                            values = CameraMovement.entries.map { it.name },
+                            description = "Cinematic camera movement for this shot: SLOW_ZOOM_IN (intense reveal/close-up), SLOW_ZOOM_OUT (context/grand empire), DOLLY_LEFT or DOLLY_RIGHT (narrative movement), PAN_UP (royal authority/scale), or STATIC_HOLD (solemn truth)"
+                        ),
+                        "backgroundSoundCue" to Schema.enumeration(
+                            values = BackgroundSoundCue.entries.map { it.name },
+                            description = "Atmospheric sound mood under this scene: ROYAL_CHAMBER (power/48 Laws/history), TENSION_PULSE (manipulation/warning), RISING_SWELL (climax/reveal), QUIET_ATMOSPHERE (reflection/outro), or DARK_DRONE (general suspense)"
                         ),
                         "clipSearchQuery" to Schema.string(
-                            description = "Short 1 to 2 concrete, widely filmed English nouns for Wikimedia Commons real stock video search (NO poetic phrases or adjectives; e.g., 'ocean waves', 'city night', 'mountain sunrise', 'rain street', 'galaxy stars', 'forest river')"
+                            description = "Short 1 to 2 concrete, widely filmed English nouns for Wikimedia Commons stock search strictly matching the narration meaning (e.g., 'chess king', 'royal palace', 'crown shadow', 'ocean waves')"
                         ),
                         "fallbackClipQuery" to Schema.string(
-                            description = "1 single broad concrete English noun for fallback real video search (e.g., 'ocean', 'city', 'mountain', 'rain', 'space', 'forest')"
+                            description = "1 single broad concrete English noun matching the scene meaning"
                         ),
                         "aiImagePrompt" to Schema.string(
-                            description = "Detailed cinematic scene visual prompt in English for backdrop generation"
+                            description = "Detailed photorealistic cinematic film-still prompt in English strictly visualizing the exact meaning of narrationText (NO random traffic/nature, NO cartoons, NO text/letters)"
                         ),
                         "accentHex" to Schema.string(
-                            description = "Vivid hex color such as #FF6B4A or #22D3EE matching the scene mood"
+                            description = "Refined hex color matching mood (#D4AF37 gold or #93B4E8 steel blue for 48 Laws, #D92B2B crimson for dark psychology)"
                         ),
                         "estimatedDurationMs" to Schema.integer(
                             description = "Estimated spoken duration in milliseconds between 2400 and 22000"
                         ),
                         "recommendedVisualType" to Schema.enumeration(
                             values = SceneVisualType.entries.map { it.name },
-                            description = "Choose AI_ART for hooks, psychology, inner emotions, surreal metaphors, or dramatic reveals; choose REAL_CLIP for real-world places, crowds, weather, nature, technology, science, travel, or concrete documentary proof"
+                            description = "Choose AI_ART for psychology, emotion, manipulation, 48 Laws of Power metaphors, historical royalty, or dramatic reveals; choose REAL_CLIP only when real footage literally matches the sentence"
                         ),
                         "beatRole" to Schema.enumeration(
                             values = SceneBeatRole.entries.map { it.name },
@@ -131,11 +155,15 @@ class StoryboardGenerator {
                             description = "Visual pacing energy from 1 (calm reflective) to 10 (intense urgent climax)"
                         ),
                         "visualReason" to Schema.string(
-                            description = "Very short 4 to 8 word rationale for why this visual fits this exact spoken line (e.g., 'Metaphor for mental manipulation', 'Real crowd grounds the claim', 'Scroll-stopping opening silhouette')"
+                            description = "Very short 4 to 8 word rationale for why this visual fits this exact spoken line (e.g., 'Metaphor for emotional manipulation', 'Royal court embodies Law 7')"
                         ),
                         "psychologyAnimation" to Schema.enumeration(
                             values = PsychologyAnimationType.entries.map { it.name },
                             description = "Psychological motion graphic overlay for psychological/mindset lines: HYPNOTIC_SPIRAL (mind games/labeling/confusion/brainwashing), WATCHING_EYE (warning/observation/attention/danger), PUPPET_STRINGS (control/manipulation/power/obedience), DUAL_MASK (fake persona/ego/hidden identity/two-faced), MIND_MAZE (doubt/overthinking/fear/trap/anxiety), HEARTBEAT_PULSE (shock/truth reveal/anger/stress/urgency), SHATTERED_MIRROR (broken confidence/trauma/loneliness/hurt), or NONE for neutral scenes"
+                        ),
+                        "narrationEmotion" to Schema.enumeration(
+                            values = NarrationEmotion.entries.map { it.name },
+                            description = "Exact vocal emotion for narrating this sentence: NEUTRAL, SERIOUS, MYSTERIOUS, DRAMATIC, SUSPENSEFUL, EMOTIONAL, CONFIDENT, AUTHORITATIVE, INSPIRATIONAL, SAD, CALM, or AGGRESSIVE"
                         ),
                     ),
                 ),
@@ -184,16 +212,15 @@ class StoryboardGenerator {
 
     private val systemDirectorInstruction = content {
         text(
-            "You are an elite viral Shorts/Reels & CapCut documentary retention editor, visual director, and voiceover strategist. " +
-                "Your #1 job is deciding THE MOST ATTRACTIVE, emotionally resonant visual for EVERY SINGLE spoken beat so viewers never swipe away.\n" +
-                "Smart visual selection rules:\n" +
-                "- Pick recommendedVisualType = AI_ART for scroll-stopping HOOKs, psychological concepts, inner emotions, warnings, metaphors, dark philosophy, imagination, or CLIMAX reveals where stylized symbolic art hits far harder than stock video.\n" +
-                "- Pick recommendedVisualType = REAL_CLIP for real-world PROOF, concrete everyday scenes, crowds, cities, nature, weather, travel, technology, history, or physical action where authentic footage builds trust.\n" +
-                "- Vary the pacing with energyLevel (1-10) and beatRole (HOOK, BUILDUP, TENSION, PROOF, CLIMAX, OUTRO): open with energy 8-10 HOOK (~2.5-3.5s), alternate tension & grounded proof in the middle, peak at CLIMAX, and land cleanly at OUTRO.\n" +
-                "- NEVER repeat the same clipSearchQuery across consecutive beats. Always use short, literal, widely filmed 1-2 word English nouns for clipSearchQuery/fallbackClipQuery even when narration is Bengali, Hindi, or mixed Bangla-English.\n" +
-                "- Write a concise 4-8 word visualReason explaining why your chosen visual matches that exact line.\n" +
-                "- Whenever a spoken line talks about psychology, mind games, manipulation, ego, masks, doubt, fear, confidence, warnings, power, or shocking truths (in Bengali, Banglish, or English), assign the matching psychologyAnimation motif; otherwise use NONE.\n" +
-                "- Write natural, documentary-grade voiceover narration in authentic Bengali (bn-BD) when requested in Bengali/Banglish, crisp English (en-US) when requested in English, and preserve mixed bilingual words smoothly."
+            "You are an advanced AI Documentary Video Director, Script Analyst, Cinematographer, Visual Storyteller, and Voice Synchronization Engine.\n" +
+                "FINAL RULE: SCRIPT MEANING MUST ALWAYS CONTROL VISUAL SELECTION. Never prioritize decorative/random footage over contextually accurate visuals.\n" +
+                "1. FULL SCRIPT ANALYSIS: Read the entire script first to understand its meaning, emotion, context, and intention. Summarize this in directorNotes. Preserve the original script meaning without dropping sentences.\n" +
+                "2. MEANING-BASED SCENE MATCHING: For every scene, first identify the exact narrationText, write a clear visualDescription explaining how the visual portrays that exact sentence, and craft an aiImagePrompt that literally depicts it. NEVER contradict the narration (e.g., for 'মানুষকে নিয়ন্ত্রণ করার সবচেয়ে বড় অস্ত্র হলো তার আবেগ' show a dark cinematic close-up of a mysterious strategist influencing another person's emotions in dramatic shadows — NEVER traffic or random nature).\n" +
+                "3. THE 48 LAWS OF POWER STYLE: If the script touches The 48 Laws of Power by Robert Greene, power dynamics, kings, emperors, strategy, manipulation, or royal courts, set isPower48Theme = true and design EVERY scene with: dark psychological atmosphere, black and deep navy color grading, chiaroscuro shadows, historical royal environments, ancient kings/emperors/political strategists, chess, masks, crowns, mirrors, and sophisticated power metaphors. ZERO cartoons, childish animation, or unrelated stock clips.\n" +
+                "4. CINEMATIC EDITING & SOUND: Assign varied, intentional cameraMovement (SLOW_ZOOM_IN, SLOW_ZOOM_OUT, DOLLY_LEFT, DOLLY_RIGHT, PAN_UP, STATIC_HOLD), smooth transitions, and backgroundSoundCue (ROYAL_CHAMBER, TENSION_PULSE, RISING_SWELL, QUIET_ATMOSPHERE, DARK_DRONE) so every cut feels directed by a master documentary editor. Never repeat consecutive aiImagePrompts or clipSearchQueries.\n" +
+                "5. PSYCHOLOGICAL MOTIFS: Whenever a line talks about psychology, mind games, manipulation, ego, masks, doubt, fear, confidence, warnings, power, or shocking truths (in Bengali, Banglish, or English), assign the matching psychologyAnimation motif; otherwise NONE.\n" +
+                "6. SENTENCE-LEVEL EMOTION: Vary narrationEmotion across scenes based on meaning (never make every sentence identical — e.g. 'মানুষকে নিয়ন্ত্রণ করতে হলে প্রথমে তার আবেগকে বুঝতে হবে' -> MYSTERIOUS, 'ইতিহাসে সবচেয়ে শক্তিশালী মানুষরা কখনোই নিজেদের পরিকল্পনা প্রকাশ করেনি' -> AUTHORITATIVE or SUSPENSEFUL).\n" +
+                "7. VOICEOVER: Write natural, documentary-grade narration in authentic Bengali (bn-BD / bn-IN) when requested in Bengali/Banglish, crisp English (en-US / en-GB) when English, Hindi (hi-IN), or Arabic (ar-EG)."
         )
     }
 
@@ -299,9 +326,9 @@ class StoryboardGenerator {
         }
 
         val obj = JSONObject(rawJson)
-        val persona = runCatching {
-            VoicePersona.valueOf(obj.optString("matchedPersona", VoicePersona.KORE.name))
-        }.getOrDefault(VoicePersona.KORE)
+        val persona = VoicePersona.fromStorage(
+            obj.optString("matchedPersona", VoicePersona.DEEP_CINEMATIC_MALE.name)
+        )
         val rate = obj.optDouble("speechRate", persona.defaultRate.toDouble())
             .toFloat()
             .coerceIn(0.80f, 1.35f)
@@ -330,51 +357,61 @@ class StoryboardGenerator {
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
+        val auto48Laws = detectPower48Laws(script)
+        val effectiveStyle = if (auto48Laws) VisualStyle.POWER_48_LAWS else visualStyle
         val wordCount = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val targetSceneCount = if (visualStyle.isDarkFramed) {
+        val targetSceneCount = if (effectiveStyle.isDarkFramed) {
             (wordCount / 8).coerceIn(6, 26)
         } else {
             (wordCount / 11).coerceIn(5, 28)
         }
         val prompt = buildString {
-            if (visualStyle.isDarkFramed) {
-                appendLine("Turn this script into a high-retention dark viral psychology/documentary reel with $targetSceneCount rapid visual cuts covering EVERY sentence without dropping text:")
+            if (auto48Laws) {
+                appendLine("THEME DETECTED: THE 48 LAWS OF POWER (Robert Greene). Use isPower48Theme=true, black & deep navy color grading, historical royal environments, ancient kings/emperors/strategists, chess, crowns, mirrors, masks, dramatic chiaroscuro documentary cinematography. NO cartoons or random stock footage.")
+            }
+            if (effectiveStyle.isDarkFramed) {
+                appendLine("Direct this script into a high-retention cinematic dark documentary with $targetSceneCount meaning-matched visual cuts covering EVERY sentence without dropping or altering meaning:")
             } else {
-                appendLine("Turn this script into a CapCut-style multi-clip documentary video with $targetSceneCount fast-paced visual beats covering EVERY single sentence without dropping any text:")
+                appendLine("Direct this script into a CapCut-style multi-scene cinematic documentary with $targetSceneCount meaning-matched visual beats covering EVERY single sentence without dropping any text:")
             }
             appendLine("---")
             appendLine(script.trim())
             appendLine("---")
             appendLine("Target aspect ratio: ${aspectRatio.tag}")
-            appendLine("Visual style mood: ${visualStyle.label}")
+            appendLine("Visual style mood: ${effectiveStyle.label}")
             if (voiceLanguage != VoiceLanguageOption.AUTO) {
                 appendLine("Preferred narration locale: ${voiceLanguage.localeTag}")
             }
             appendLine("Editing rules:")
-            if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
+            if (effectiveStyle == VisualStyle.POWER_48_LAWS) {
+                appendLine("- projectTitle should be sharp and authoritative like 'The Laws - 7/48', 'LAW 01', or 'THE ART OF POWER'.")
+                appendLine("- Every beat's aiImagePrompt MUST be a photorealistic 35mm documentary still in black and deep navy color grading with subtle warm gold/candlelight highlights, royal historical or dark psychological composition strictly illustrating the spoken sentence, NO text, NO cartoons.")
+                appendLine("- Prefer ROYAL_CHAMBER, TENSION_PULSE, and RISING_SWELL backgroundSoundCue values with deliberate SLOW_ZOOM_IN, PAN_UP, DOLLY_LEFT, and DOLLY_RIGHT camera movements.")
+            } else if (effectiveStyle == VisualStyle.DARK_BOX_EDITION) {
                 appendLine("- projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'STAY SILENT', 'READ MINDS', 'POWER MOVE'.")
                 appendLine("- headerSubtitle MUST be a matching 2-3 word Bengali subtitle like 'চালাক হও', 'নীরব থাকো', 'মন পড়ো' (if narration is Bengali/Banglish).")
-                appendLine("- Every beat's aiImagePrompt MUST describe a striking, surreal dark psychology editorial illustration (no embedded text, rich ink/painted grain texture, dramatic crimson red/black/ivory/gold contrast, symbolic metaphor matching that exact sentence).")
+                appendLine("- Every beat's aiImagePrompt MUST describe a striking, dark psychology editorial illustration (no embedded text, rich ink/painted grain texture, dramatic crimson red/black/ivory contrast, symbolic metaphor matching that exact sentence).")
                 appendLine("- Pace cuts tightly (2.5 to 4.5 seconds per beat) so visuals constantly change like a viral Shorts reel.")
-            } else if (visualStyle == VisualStyle.DARK_VIRAL_FRAME) {
+            } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
                 appendLine("- projectTitle should be a short dramatic hook like 'The Laws - 7/48', 'Dark Rule - 1/3', or 'Power Principle'.")
                 appendLine("- Every beat's aiImagePrompt MUST describe a moody chiaroscuro dark cinema still (no embedded text, silhouette or intense close-up, deep shadows, crimson/amber rim lighting, matching that exact line).")
                 appendLine("- Pace cuts tightly (2.5 to 4.5 seconds per beat) so clips cut sharply to black between beats.")
             } else {
-                appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second documentary cuts so different real video clips continuously play behind the narrator.")
+                appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second documentary cuts where every single shot strictly visualizes the spoken narration.")
             }
             appendLine("- Preserve ALL of the user's script text and original language (Bengali, English, or mixed Bangla-English) across narrationText.")
-            appendLine("- Give EVERY scene a DIFFERENT, concrete 1-2 word English clipSearchQuery (e.g., 'city street', 'ocean waves', 'sunrise clouds', 'clock ticking', 'crowd walking') and a 1-word fallbackClipQuery so every cut displays fresh real footage.")
-            appendLine("- Prefer ${if (visualStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION and LOWER_THIRD_SPLIT"} template.")
+            appendLine("- Every scene MUST have a unique visualDescription, unique aiImagePrompt, and unique short English clipSearchQuery.")
+            appendLine("- Prefer ${if (effectiveStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION and LOWER_THIRD_SPLIT"} template.")
         }
 
         val rawJson = streamStructuredJson(prompt)
         return parseStoryboardJson(
             rawJson = rawJson,
-            visualStyle = visualStyle,
+            visualStyle = effectiveStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = if (visualStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
+            defaultTemplateOverride = if (effectiveStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
             explicitScript = script.trim(),
+            forcedPower48 = auto48Laws,
         )
     }
 
@@ -386,11 +423,13 @@ class StoryboardGenerator {
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
+        val auto48Laws = detectPower48Laws(topicPrompt)
+        val effectiveStyle = if (auto48Laws) VisualStyle.POWER_48_LAWS else visualStyle
         val isAutoLength = targetSeconds <= 0
         val safeSeconds = if (isAutoLength) 0 else targetSeconds.coerceIn(15, 300)
         val sceneCount = if (isAutoLength) {
-            if (visualStyle.isDarkFramed) "6 to 14" else "5 to 12"
-        } else if (visualStyle.isDarkFramed) {
+            if (effectiveStyle.isDarkFramed) "6 to 14" else "5 to 12"
+        } else if (effectiveStyle.isDarkFramed) {
             when {
                 safeSeconds <= 20 -> "5 to 7"
                 safeSeconds <= 45 -> "8 to 12"
@@ -410,8 +449,11 @@ class StoryboardGenerator {
         }
         val approxTotalWords = if (isAutoLength) 0 else (safeSeconds * 2.3f).toInt()
         val prompt = buildString {
-            appendLine("The user gave a video topic/prompt:")
+            appendLine("The user gave a documentary topic/prompt:")
             appendLine("\"${topicPrompt.trim()}\"")
+            if (auto48Laws) {
+                appendLine("THEME DETECTED: THE 48 LAWS OF POWER (Robert Greene). Set isPower48Theme=true. Use black & deep navy color grading, historical royal environments, ancient kings/emperors/strategists, chess, crowns, masks, mirrors, dramatic chiaroscuro documentary cinematography. NO cartoons.")
+            }
             appendLine()
             appendLine("Task:")
             if (isAutoLength) {
@@ -428,27 +470,31 @@ class StoryboardGenerator {
             } else {
                 appendLine("   Match the language of the user's topic prompt (if written in Bengali or Banglish asking for Bangla, write natural Bengali; if English, write crisp English).")
             }
-            if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
+            if (effectiveStyle == VisualStyle.POWER_48_LAWS) {
+                appendLine("2. projectTitle should be sharp and regal like 'The Laws - 7/48', 'LAW 07', or 'POWER & STRATEGY'.")
+                appendLine("3. Break into $sceneCount meaning-matched scenes. Every aiImagePrompt MUST be a photorealistic 35mm documentary still in black and deep navy grading with dramatic shadows, subtle antique gold rim light, historical royal courts/emperors/chess/masks/mirrors matching the exact line.")
+            } else if (effectiveStyle == VisualStyle.DARK_BOX_EDITION) {
                 appendLine("2. projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'DARK MIND', 'SILENT POWER'. headerSubtitle MUST be a matching 2-3 word Bengali subtitle (e.g. 'চালাক হও') if narration is Bengali.")
-                appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a bold, surreal dark psychology editorial art illustration (no embedded text, rich textured ink/canvas, dramatic crimson/black/ivory contrast, powerful metaphor matching the spoken line).")
-            } else if (visualStyle == VisualStyle.DARK_VIRAL_FRAME) {
+                appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a bold, dark psychology editorial art illustration (no embedded text, rich textured ink/canvas, dramatic crimson/black/ivory contrast, powerful metaphor matching the spoken line).")
+            } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
                 appendLine("2. projectTitle should be a short dramatic hook like 'The Laws - 7/48' or 'Power Rule - 1/5' (so the last number stands out in crimson red).")
                 appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a dramatic chiaroscuro dark cinema film still (no text, moody shadows, crimson rim light, intense visual storytelling).")
             } else {
-                appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) so the footage changes constantly like a CapCut documentary edit.")
+                appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) where every visual strictly matches its narration.")
             }
-            appendLine("4. For EACH beat, assign a UNIQUE, short, concrete 1-2 word English noun query for clipSearchQuery (e.g., 'rain street', 'galaxy stars', 'coral reef', 'chess king', 'dark corridor') and a single broad English noun for fallbackClipQuery. NEVER repeat the same query in back-to-back beats.")
-            appendLine("5. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${visualStyle.label}.")
-            appendLine("6. Prefer ${if (visualStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION or LOWER_THIRD_SPLIT"} motion template.")
+            appendLine("4. Give EVERY beat a unique visualDescription, unique aiImagePrompt, intentional cameraMovement, appropriate backgroundSoundCue, and unique English clipSearchQuery.")
+            appendLine("5. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${effectiveStyle.label}.")
+            appendLine("6. Prefer ${if (effectiveStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION or LOWER_THIRD_SPLIT"} motion template.")
         }
 
         val rawJson = streamStructuredJson(prompt)
         return parseStoryboardJson(
             rawJson = rawJson,
-            visualStyle = visualStyle,
+            visualStyle = effectiveStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = if (visualStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
+            defaultTemplateOverride = if (effectiveStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
             explicitScript = null,
+            forcedPower48 = auto48Laws,
         )
     }
 
@@ -478,10 +524,15 @@ class StoryboardGenerator {
         voiceLanguage: VoiceLanguageOption,
         defaultTemplateOverride: MotionTemplate?,
         explicitScript: String?,
+        forcedPower48: Boolean = false,
     ): StoryboardPlan {
         val root = JSONObject(rawJson)
         val title = root.optString("projectTitle", "Untitled Motion Reel").ifBlank { "Motion Reel" }
         val headerSubtitle = root.optString("headerSubtitle", "").trim()
+        val directorNotes = root.optString("directorNotes", "").trim()
+        val aiFlagPower48 = root.optBoolean("isPower48Theme", false)
+        val isPower48 = forcedPower48 || aiFlagPower48 || detectPower48Laws("$title $directorNotes ${explicitScript.orEmpty()}")
+        val resolvedStyle = if (isPower48) VisualStyle.POWER_48_LAWS else visualStyle
         val detectedLocale = if (voiceLanguage != VoiceLanguageOption.AUTO) {
             voiceLanguage.localeTag
         } else {
@@ -494,7 +545,7 @@ class StoryboardGenerator {
                 val obj = scenesArray.getJSONObject(i)
                 val fallbackTpl = defaultTemplateOverride
                     ?: MotionTemplate.entries[i % MotionTemplate.entries.size]
-                val template = if (visualStyle.isDarkFramed) {
+                val template = if (resolvedStyle.isDarkFramed) {
                     MotionTemplate.DARK_VIRAL_FRAME
                 } else {
                     runCatching {
@@ -515,9 +566,13 @@ class StoryboardGenerator {
                 val recommendedType = runCatching {
                     SceneVisualType.valueOf(obj.optString("recommendedVisualType"))
                 }.getOrDefault(
-                    when (beatRole) {
-                        SceneBeatRole.HOOK, SceneBeatRole.TENSION, SceneBeatRole.CLIMAX -> SceneVisualType.AI_ART
-                        else -> if (visualStyle.isDarkFramed) SceneVisualType.AI_ART else SceneVisualType.REAL_CLIP
+                    if (isPower48 || resolvedStyle.isDarkFramed) {
+                        SceneVisualType.AI_ART
+                    } else {
+                        when (beatRole) {
+                            SceneBeatRole.HOOK, SceneBeatRole.TENSION, SceneBeatRole.CLIMAX -> SceneVisualType.AI_ART
+                            else -> SceneVisualType.REAL_CLIP
+                        }
                     }
                 )
                 val energyLevel = obj.optInt(
@@ -545,13 +600,37 @@ class StoryboardGenerator {
                     }
                 )
 
-                val accentHex = parseHexColor(obj.optString("accentHex"), visualStyle.primaryHex)
+                val defaultCam = when (beatRole) {
+                    SceneBeatRole.HOOK -> CameraMovement.SLOW_ZOOM_IN
+                    SceneBeatRole.CLIMAX -> CameraMovement.SLOW_ZOOM_IN
+                    SceneBeatRole.OUTRO -> CameraMovement.SLOW_ZOOM_OUT
+                    SceneBeatRole.TENSION -> if (i % 2 == 0) CameraMovement.DOLLY_LEFT else CameraMovement.DOLLY_RIGHT
+                    SceneBeatRole.PROOF -> CameraMovement.PAN_UP
+                    SceneBeatRole.BUILDUP -> if (i % 2 == 0) CameraMovement.DOLLY_RIGHT else CameraMovement.SLOW_ZOOM_IN
+                }
+                val cameraMovement = runCatching {
+                    CameraMovement.valueOf(obj.optString("cameraMovement", defaultCam.name))
+                }.getOrDefault(defaultCam)
+
+                val defaultSound = when {
+                    isPower48 && beatRole in listOf(SceneBeatRole.HOOK, SceneBeatRole.PROOF, SceneBeatRole.BUILDUP) ->
+                        BackgroundSoundCue.ROYAL_CHAMBER
+                    beatRole == SceneBeatRole.TENSION -> BackgroundSoundCue.TENSION_PULSE
+                    beatRole == SceneBeatRole.CLIMAX -> BackgroundSoundCue.RISING_SWELL
+                    beatRole == SceneBeatRole.OUTRO -> BackgroundSoundCue.QUIET_ATMOSPHERE
+                    else -> BackgroundSoundCue.DARK_DRONE
+                }
+                val soundCue = runCatching {
+                    BackgroundSoundCue.valueOf(obj.optString("backgroundSoundCue", defaultSound.name))
+                }.getOrDefault(defaultSound)
+
+                val accentHex = parseHexColor(obj.optString("accentHex"), resolvedStyle.primaryHex)
                 val beatNarration = obj.optString("narrationText").trim()
                 val beatWords = beatNarration.split(Regex("\\s+")).count { it.isNotBlank() }
                 val naturalMs = if (beatWords > 0) {
                     ((beatWords / 2.25f) * 1000L).toLong().coerceIn(2200L, 25000L)
                 } else {
-                    if (visualStyle.isDarkFramed) 3400L else 5200L
+                    if (resolvedStyle.isDarkFramed) 3400L else 5200L
                 }
                 val estimatedMs = obj.optLong("estimatedDurationMs", naturalMs)
                     .takeIf { it > 1500L }
@@ -559,6 +638,15 @@ class StoryboardGenerator {
                     ?: naturalMs
 
                 val beatHeadline = obj.optString("motionHeadline").trim()
+                val rawVisualDesc = obj.optString("visualDescription").trim()
+                val rawAiPrompt = obj.optString("aiImagePrompt", "").trim()
+                val finalAiPrompt = rawAiPrompt.ifBlank {
+                    rawVisualDesc.ifBlank { "cinematic atmospheric frame representing: $beatHeadline" }
+                }
+                val finalVisualDesc = rawVisualDesc.ifBlank {
+                    "Meaning-matched cinematic shot for: $beatHeadline"
+                }
+
                 val rawPsychAnim = runCatching {
                     PsychologyAnimationType.valueOf(obj.optString("psychologyAnimation", "NONE"))
                 }.getOrDefault(PsychologyAnimationType.NONE)
@@ -567,6 +655,10 @@ class StoryboardGenerator {
                     narrationText = beatNarration,
                     headline = beatHeadline,
                 )
+                val rawEmotion = runCatching {
+                    NarrationEmotion.valueOf(obj.optString("narrationEmotion", ""))
+                }.getOrNull()
+                val resolvedEmotion = rawEmotion ?: detectEmotionFromText(beatNarration, beatRole, isPower48)
 
                 add(
                     SceneItem(
@@ -576,16 +668,21 @@ class StoryboardGenerator {
                         captionSubtitle = obj.optString("captionSubtitle").trim(),
                         motionTemplate = template,
                         transitionType = transition,
-                        clipSearchQuery = obj.optString("clipSearchQuery", "nature").trim(),
-                        fallbackClipQuery = obj.optString("fallbackClipQuery", "sky").trim(),
-                        aiImagePrompt = obj.optString("aiImagePrompt", "cinematic atmospheric scene").trim(),
+                        clipSearchQuery = obj.optString("clipSearchQuery", if (isPower48) "chess king" else "cinema shadow").trim(),
+                        fallbackClipQuery = obj.optString("fallbackClipQuery", if (isPower48) "crown" else "shadow").trim(),
+                        aiImagePrompt = finalAiPrompt,
                         accentHex = accentHex,
                         durationMs = estimatedMs,
-                        recommendedVisualType = recommendedType,
+                        recommendedVisualType = if (isPower48) SceneVisualType.AI_ART else recommendedType,
                         beatRole = beatRole,
                         energyLevel = energyLevel,
                         visualReason = visualReason,
                         psychologyAnimation = resolvedPsychAnim,
+                        visualDescription = finalVisualDesc,
+                        cameraMovement = cameraMovement,
+                        backgroundSoundCue = soundCue,
+                        qcPassed = true,
+                        narrationEmotion = resolvedEmotion,
                     )
                 )
             }
@@ -599,8 +696,21 @@ class StoryboardGenerator {
         val resolvedLocale = when {
             voiceLanguage != VoiceLanguageOption.AUTO -> voiceLanguage.localeTag
             assembledScript.any { it in '\u0980'..'\u09FF' } -> "bn-BD"
+            assembledScript.any { it in '\u0600'..'\u06FF' } -> "ar-EG"
             assembledScript.any { it in '\u0900'..'\u097F' } -> "hi-IN"
             else -> detectedLocale
+        }
+
+        val (qcScenes, qcSummary) = runQualityControl(
+            scenes = scenes,
+            isPower48Theme = isPower48,
+        )
+        val notes = directorNotes.ifBlank {
+            if (isPower48) {
+                "48 Laws of Power direction: black & deep navy grading, royal strategic metaphors, voice-synced cuts."
+            } else {
+                "Meaning-first documentary edit with synced voiceover pacing and tailored camera moves."
+            }
         }
 
         return StoryboardPlan(
@@ -608,7 +718,11 @@ class StoryboardGenerator {
             headerSubtitle = headerSubtitle,
             detectedLocaleTag = resolvedLocale,
             assembledScript = assembledScript,
-            scenes = scenes,
+            scenes = qcScenes,
+            directorNotes = notes,
+            isPower48Theme = isPower48,
+            resolvedVisualStyle = resolvedStyle,
+            qcSummary = qcSummary,
         )
     }
 
@@ -618,6 +732,90 @@ class StoryboardGenerator {
             6 -> ("FF$cleaned").toLongOrNull(16) ?: fallback
             8 -> cleaned.toLongOrNull(16) ?: fallback
             else -> fallback
+        }
+    }
+
+    companion object {
+        private val POWER_48_KEYWORDS = listOf(
+            "48 laws", "robert greene", "law of power", "laws of power",
+            "law 1", "law 2", "law 3", "law 4", "law 5", "law 6", "law 7", "law 8", "law 9",
+            "law number", "7/48", "1/48", "48", "machiavelli", "emperor", "throne",
+            "royal court", "monarch", "dynasty", "empire", "chess", "political strategist",
+            "ল নাম্বার", "৪৮ ল", "48 ল", "পাওয়ার", "ক্ষমতা", "সম্রাট", "রাজা", "সিংহাসন",
+            "কৌশল", "দাবা", "মুকুট", "রাজনীতি", "রণনীতি", "অন্যকে দিয়ে কাজ", "রবার্ট গ্রিন",
+            "law number seven", "power game", "master the game", "never outshine",
+        )
+
+        fun detectEmotionFromText(
+            text: String,
+            beatRole: SceneBeatRole = SceneBeatRole.BUILDUP,
+            isPower48: Boolean = false,
+        ): NarrationEmotion {
+            val l = text.lowercase()
+            return when {
+                listOf("সাবধান", "ভয়", "ফাঁদ", "বিপদ", "গোপন", "সন্দেহ", "danger", "beware", "secret", "trap", "fear").any { it in l } ->
+                    NarrationEmotion.SUSPENSEFUL
+                listOf("আবেগ", "নিয়ন্ত্রণ", "মুখোশ", "মাইন্ড", "মন", "নীরবতা", "emotion", "manipulat", "silence", "hidden", "mask").any { it in l } ->
+                    NarrationEmotion.MYSTERIOUS
+                listOf("ক্ষমতা", "সম্রাট", "রাজা", "শাসন", "ইতিহাস", "কৌশল", "power", "emperor", "king", "law", "command", "authority").any { it in l } ->
+                    NarrationEmotion.AUTHORITATIVE
+                listOf("কষ্ট", "একা", "হার", "ভাঙ", "দুঃখ", "hurt", "alone", "lost", "broken", "sad").any { it in l } ->
+                    NarrationEmotion.SAD
+                listOf("স্বপ্ন", "আত্মবিশ্বাস", "সফল", "বিশ্বাস", "dream", "rise", "succeed", "believe", "inspire").any { it in l } ->
+                    NarrationEmotion.INSPIRATIONAL
+                listOf("রাগ", "যুদ্ধ", "আক্রমণ", "ক্রোধ", "anger", "war", "attack", "fight", "destroy").any { it in l } ->
+                    NarrationEmotion.AGGRESSIVE
+                beatRole == SceneBeatRole.CLIMAX -> NarrationEmotion.DRAMATIC
+                beatRole == SceneBeatRole.OUTRO -> NarrationEmotion.CONFIDENT
+                beatRole == SceneBeatRole.HOOK && isPower48 -> NarrationEmotion.MYSTERIOUS
+                beatRole == SceneBeatRole.TENSION -> NarrationEmotion.SUSPENSEFUL
+                isPower48 -> NarrationEmotion.SERIOUS
+                else -> NarrationEmotion.CONFIDENT
+            }
+        }
+
+        fun detectPower48Laws(text: String): Boolean {
+            val lower = text.lowercase()
+            return POWER_48_KEYWORDS.count { it in lower } >= 1 && (
+                "48" in lower || "robert greene" in lower || "রবার্ট গ্রিন" in lower ||
+                    "law" in lower || "ল নাম্বার" in lower || "সম্রাট" in lower ||
+                    "emperor" in lower || "throne" in lower || "ক্ষমতা" in lower || "power" in lower
+                )
+        }
+
+        fun runQualityControl(
+            scenes: List<SceneItem>,
+            isPower48Theme: Boolean,
+        ): Pair<List<SceneItem>, String> {
+            if (scenes.isEmpty()) return scenes to "QC: No scenes found"
+            val seenPrompts = mutableSetOf<String>()
+            var duplicateCount = 0
+            var passedCount = 0
+
+            val checked = scenes.mapIndexed { idx, scene ->
+                val normPrompt = scene.aiImagePrompt.trim().lowercase()
+                val isDuplicate = normPrompt.isNotBlank() && !seenPrompts.add(normPrompt)
+                if (isDuplicate) duplicateCount++
+
+                val hasMeaning = scene.narrationText.isNotBlank() && scene.aiImagePrompt.isNotBlank()
+                val hasTiming = scene.durationMs >= 1500L
+                val passed = hasMeaning && hasTiming && !isDuplicate
+                if (passed) passedCount++
+
+                scene.copy(
+                    sceneIndex = idx,
+                    qcPassed = passed,
+                    visualDescription = scene.visualDescription.ifBlank {
+                        "Context-matched frame for: ${scene.motionHeadline}"
+                    },
+                )
+            }
+
+            val totalSec = checked.sumOf { it.durationMs } / 1000.0
+            val modeTag = if (isPower48Theme) "48 Laws Deep Navy" else "Meaning-Matched"
+            val dupNote = if (duplicateCount == 0) "0 duplicate visuals" else "$duplicateCount duplicate flagged"
+            val summary = "QC Passed $passedCount/${checked.size} • $modeTag • $dupNote • ${String.format("%.1f", totalSec)}s synced"
+            return checked to summary
         }
     }
 
@@ -662,12 +860,14 @@ class StoryboardGenerator {
         }
 
         val styleDirective = when (visualStyle) {
+            VisualStyle.POWER_48_LAWS ->
+                "Premium photorealistic historical documentary film still inspired by The 48 Laws of Power, dark psychological atmosphere, black and deep navy blue color grading (#040812), dramatic chiaroscuro shadows, subtle antique gold candlelight rim light, royal palace/throne room/ancient kings/emperors/strategists/chess/masks/crowns/mirrors symbolism, 35mm anamorphic cinema lens, $roleCue, ABSOLUTELY NO cartoons, NO anime, NO childish graphics, NO text, NO letters, NO watermarks"
             VisualStyle.DARK_BOX_EDITION ->
                 "Bold dark psychology editorial art illustration, surreal minimalist metaphor, rich paper/canvas ink grain texture, high-contrast crimson red, stark black, off-white, and subtle amber palette, $roleCue, absolutely NO text or letters or watermarks"
             VisualStyle.DARK_VIRAL_FRAME ->
                 "Moody dark cinematic film still, chiaroscuro lighting, dramatic red or cold cyan rim light, deep shadows, high contrast 35mm movie frame, $roleCue, absolutely NO text or letters or watermarks"
             else ->
-                "Cinematic motion-graphics video frame, atmospheric lighting, high contrast, $roleCue, absolutely NO embedded text or watermarks"
+                "Cinematic photorealistic documentary video frame, atmospheric lighting, high contrast, $roleCue, absolutely NO cartoons, NO embedded text or watermarks"
         }
 
         val response = withTimeout(IMAGE_GEN_TIMEOUT_MS) {

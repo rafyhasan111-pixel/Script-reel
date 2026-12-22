@@ -37,6 +37,10 @@ data class ProjectEntity(
     val customVoiceModeName: String = "MATCH_VOICE_STYLE",
     val showCaptions: Boolean = true,
     val enableAmbientMusic: Boolean = false,
+    val directorNotes: String = "",
+    val isPower48Theme: Boolean = false,
+    val qcSummary: String = "",
+    val voiceVolume: Float = 1.0f,
     val exportedMp4Path: String?,
     val createdAtMs: Long,
 )
@@ -77,6 +81,11 @@ data class SceneEntity(
     val energyLevel: Int = 5,
     val visualReason: String = "",
     val psychologyAnimationName: String = "NONE",
+    val visualDescription: String = "",
+    val cameraMovementName: String = "SLOW_ZOOM_IN",
+    val backgroundSoundCueName: String = "DARK_DRONE",
+    val qcPassed: Boolean = true,
+    val narrationEmotionName: String = "SERIOUS",
 )
 
 data class ProjectWithScenes(
@@ -127,7 +136,7 @@ interface ScriptReelDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class],
-    version = 6,
+    version = 8,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -201,6 +210,43 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN directorNotes TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN isPower48Theme INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN qcSummary TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN visualDescription TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN cameraMovementName TEXT NOT NULL DEFAULT 'SLOW_ZOOM_IN'"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN backgroundSoundCueName TEXT NOT NULL DEFAULT 'DARK_DRONE'"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN qcPassed INTEGER NOT NULL DEFAULT 1"
+                )
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN voiceVolume REAL NOT NULL DEFAULT 1.0"
+                )
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN narrationEmotionName TEXT NOT NULL DEFAULT 'SERIOUS'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -208,7 +254,15 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                     ScriptReelDatabase::class.java,
                     "scriptreel.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

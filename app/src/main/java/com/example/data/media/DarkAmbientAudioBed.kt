@@ -1,6 +1,7 @@
 package com.example.data.media
 
 import android.content.Context
+import com.example.data.model.BackgroundSoundCue
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -20,10 +21,13 @@ object DarkAmbientAudioBed {
         sampleRate: Int,
         sceneCutTimesMs: List<Long> = emptyList(),
         ambientGain: Float = 0.16f,
+        sceneSoundCues: List<Pair<Long, BackgroundSoundCue>> = emptyList(),
     ) {
         if (voicePcm.isEmpty() || sampleRate <= 0) return
         val cutSamples = sceneCutTimesMs.map { ((it * sampleRate) / 1000L).toInt() }
+        val cueSamples = sceneSoundCues.map { (ms, cue) -> ((ms * sampleRate) / 1000L).toInt() to cue }
         var cutIdx = 0
+        var cueIdx = 0
         val fadeSamples = (sampleRate * 0.8f).toInt().coerceAtLeast(1)
         val total = voicePcm.size
 
@@ -38,32 +42,57 @@ object DarkAmbientAudioBed {
         for (i in 0 until total) {
             val t = i * invSr
 
+            while (cueIdx + 1 < cueSamples.size && i >= cueSamples[cueIdx + 1].first) {
+                cueIdx++
+            }
+            val activeCue = cueSamples.getOrNull(cueIdx)?.second ?: BackgroundSoundCue.DARK_DRONE
+
             // Gentle breathing LFO
-            phaseLfo += 2.0 * PI * 0.14 * invSr
+            phaseLfo += 2.0 * PI * (if (activeCue == BackgroundSoundCue.RISING_SWELL) 0.24 else 0.14) * invSr
             val breathe = 0.65 + 0.35 * sin(phaseLfo)
 
-            // Slow dark harmonic chord movement (A minor -> F -> D minor feel)
+            // Chord movement tuned by scene cue (Royal Chamber uses deeper stately D-minor/A-minor resonance)
             val chordPhase = (t / 8.0) % 3.0
-            val rootHz = when {
-                chordPhase < 1.0 -> 55.0   // A1
-                chordPhase < 2.0 -> 43.65  // F1
-                else -> 49.0               // G1
+            val rootHz = when (activeCue) {
+                BackgroundSoundCue.ROYAL_CHAMBER -> when {
+                    chordPhase < 1.0 -> 49.0   // G1 stately low
+                    chordPhase < 2.0 -> 36.71  // D1 regal bass
+                    else -> 41.20              // E1
+                }
+                else -> when {
+                    chordPhase < 1.0 -> 55.0   // A1
+                    chordPhase < 2.0 -> 43.65  // F1
+                    else -> 49.0               // G1
+                }
             }
             val fifthHz = rootHz * 1.498
-            val minorThirdHz = rootHz * 2.378
+            val minorThirdHz = rootHz * (if (activeCue == BackgroundSoundCue.ROYAL_CHAMBER) 2.0 else 2.378)
 
             phaseSub += 2.0 * PI * rootHz * invSr
             phaseFifth += 2.0 * PI * fifthHz * invSr
             phasePad += 2.0 * PI * minorThirdHz * invSr
-            phasePulse += 2.0 * PI * 0.85 * invSr
+            phasePulse += 2.0 * PI * (if (activeCue == BackgroundSoundCue.TENSION_PULSE) 1.15 else 0.85) * invSr
 
             val sub = sin(phaseSub) * 0.55
-            val fifth = sin(phaseFifth) * 0.25 * breathe
-            val pad = sin(phasePad) * 0.12 * (0.5 + 0.5 * sin(phaseLfo * 1.7))
+            val fifth = sin(phaseFifth) * (if (activeCue == BackgroundSoundCue.ROYAL_CHAMBER) 0.34 else 0.25) * breathe
+            val pad = sin(phasePad) * 0.14 * (0.5 + 0.5 * sin(phaseLfo * 1.7))
 
-            // Subtle heartbeat-like low pulse
+            // Subtle heartbeat-like low pulse (pronounced during TENSION_PULSE)
             val pulseWave = ((sin(phasePulse) + 1.0) * 0.5)
-            val heartbeat = pulseWave * pulseWave * pulseWave * sin(phaseSub * 1.0) * 0.28
+            val pulseWeight = when (activeCue) {
+                BackgroundSoundCue.TENSION_PULSE -> 0.42
+                BackgroundSoundCue.QUIET_ATMOSPHERE -> 0.06
+                BackgroundSoundCue.RISING_SWELL -> 0.30
+                else -> 0.24
+            }
+            val heartbeat = pulseWave * pulseWave * pulseWave * sin(phaseSub) * pulseWeight
+
+            val cueGainScale = when (activeCue) {
+                BackgroundSoundCue.QUIET_ATMOSPHERE -> 0.55
+                BackgroundSoundCue.RISING_SWELL -> 1.18
+                BackgroundSoundCue.ROYAL_CHAMBER -> 1.08
+                else -> 1.0
+            }
 
             // Soft cinematic low thud at each visual cut
             while (cutIdx < cutSamples.size && cutSamples[cutIdx] + sampleRate / 2 < i) {
@@ -75,7 +104,7 @@ object DarkAmbientAudioBed {
                     val dt = delta * invSr
                     val env = exp(-dt * 9.5)
                     val dropHz = 95.0 * exp(-dt * 4.2) + 38.0
-                    sin(2.0 * PI * dropHz * dt) * env * 0.52
+                    sin(2.0 * PI * dropHz * dt) * env * 0.50
                 } else {
                     0.0
                 }
@@ -90,10 +119,10 @@ object DarkAmbientAudioBed {
                 else -> 1.0
             }
 
-            val ambientSample = (sub + fifth + pad + heartbeat + cutHit) * edgeEnv * ambientGain
+            val ambientSample = (sub + fifth + pad + heartbeat + cutHit) * edgeEnv * ambientGain * cueGainScale
             val voiceSample = voicePcm[i].toInt() / 32768.0
-            // Slight ducking when voice is strong so speech always stays crisp
-            val duck = if (kotlin.math.abs(voiceSample) > 0.12) 0.72 else 1.0
+            // Clear ducking when narration speaks so voice volume always stays crisp & consistent
+            val duck = if (kotlin.math.abs(voiceSample) > 0.10) 0.65 else 1.0
             val mixed = (voiceSample + ambientSample * duck).coerceIn(-0.98, 0.98)
             voicePcm[i] = (mixed * 32767.0).toInt().toShort()
         }

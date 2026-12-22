@@ -35,7 +35,7 @@ class CustomVoiceStore(private val context: Context) {
                             mode = runCatching {
                                 CustomVoiceMode.valueOf(obj.optString("mode"))
                             }.getOrDefault(CustomVoiceMode.MATCH_VOICE_STYLE),
-                            matchedPersonaName = obj.optString("matchedPersonaName", VoicePersona.KORE.name),
+                            matchedPersonaName = obj.optString("matchedPersonaName", VoicePersona.POWERFUL_DOCUMENTARY_FEMALE.name),
                             matchedRate = obj.optDouble("matchedRate", 1.0).toFloat(),
                             matchedPitch = obj.optDouble("matchedPitch", 1.0).toFloat(),
                             styleSummary = obj.optString("styleSummary"),

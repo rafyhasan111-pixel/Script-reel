@@ -215,6 +215,8 @@ class Mp4Exporter(
         val totalSamples = ((totalDurationMs * sampleRate) / 1000L).toInt()
         val output = ShortArray(totalSamples)
 
+        val voiceGain = project.voiceVolume.coerceIn(0.4f, 1.5f)
+
         // If user chose full direct narration recording/upload, decode that continuous track directly
         val directPath = project.customVoiceAudioPath
         if (project.customVoiceMode == com.example.data.model.CustomVoiceMode.DIRECT_NARRATION &&
@@ -225,19 +227,26 @@ class Mp4Exporter(
                 val decoded = VoiceoverSynthesizer.decodeAudioToMonoPcm16(directFile, sampleRate)
                 val copyLen = minOf(decoded.size, output.size)
                 if (copyLen > 0) {
-                    System.arraycopy(decoded, 0, output, 0, copyLen)
+                    for (i in 0 until copyLen) {
+                        val scaled = (decoded[i] * voiceGain).toInt()
+                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        output[i] = scaled.toShort()
+                    }
                     if (project.enableAmbientMusic) {
                         var tMs = 0L
-                        val cuts = project.scenes.map { s ->
-                            val start = tMs
+                        val cuts = mutableListOf<Long>()
+                        val cues = mutableListOf<Pair<Long, com.example.data.model.BackgroundSoundCue>>()
+                        project.scenes.forEach { s ->
+                            cuts.add(tMs)
+                            cues.add(tMs to s.backgroundSoundCue)
                             tMs += s.durationMs
-                            start
                         }
                         DarkAmbientAudioBed.mixIntoPcm16(
                             voicePcm = output,
                             sampleRate = sampleRate,
                             sceneCutTimesMs = cuts,
-                            ambientGain = 0.15f,
+                            ambientGain = 0.14f,
+                            sceneSoundCues = cues,
                         )
                     }
                     return output
@@ -247,9 +256,11 @@ class Mp4Exporter(
 
         var cursorSamples = 0
         val sceneCutTimesMs = mutableListOf<Long>()
+        val sceneSoundCues = mutableListOf<Pair<Long, com.example.data.model.BackgroundSoundCue>>()
         var elapsedMs = 0L
         for (scene in project.scenes) {
             sceneCutTimesMs.add(elapsedMs)
+            sceneSoundCues.add(elapsedMs to scene.backgroundSoundCue)
             elapsedMs += scene.durationMs
             val sceneSampleCount = ((scene.durationMs * sampleRate) / 1000L).toInt()
             val wavFile = scene.voiceoverWavPath?.let { File(it) }
@@ -257,7 +268,11 @@ class Mp4Exporter(
                 val decoded = VoiceoverSynthesizer.readAndResampleWavToMono16(wavFile, sampleRate)
                 val copyLen = minOf(decoded.size, sceneSampleCount, output.size - cursorSamples)
                 if (copyLen > 0) {
-                    System.arraycopy(decoded, 0, output, cursorSamples, copyLen)
+                    for (i in 0 until copyLen) {
+                        val scaled = (decoded[i] * voiceGain).toInt()
+                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        output[cursorSamples + i] = scaled.toShort()
+                    }
                 }
             }
             cursorSamples += sceneSampleCount
@@ -268,7 +283,8 @@ class Mp4Exporter(
                 voicePcm = output,
                 sampleRate = sampleRate,
                 sceneCutTimesMs = sceneCutTimesMs,
-                ambientGain = 0.16f,
+                ambientGain = 0.14f,
+                sceneSoundCues = sceneSoundCues,
             )
         }
         return output

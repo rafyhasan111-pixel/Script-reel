@@ -37,131 +37,244 @@ enum class VoicePersona(
     val styleLabel: String,
     val geminiVoiceName: String,
     val stylePromptHint: String,
+    val accentHint: String = "",
+    val isPrimary: Boolean = false,
     val defaultRate: Float = 1.0f,
     val defaultPitch: Float = 1.0f,
     val preferFemaleTts: Boolean = false,
 ) {
-    KORE(
-        displayName = "Kore",
-        genderTag = "Female",
-        styleLabel = "Warm & Clear",
-        geminiVoiceName = "Kore",
-        stylePromptHint = "warm, clear, expressive studio narrator",
-        defaultRate = 1.0f,
-        defaultPitch = 1.04f,
-        preferFemaleTts = true,
-    ),
-    CHARON(
-        displayName = "Charon",
+    // ── 9 PREMIUM MALE VOICES (each backed by a unique real Gemini 3.1 Flash TTS voice) ──
+    DEEP_CINEMATIC_MALE(
+        displayName = "Deep Cinematic Male",
         genderTag = "Male",
-        styleLabel = "Deep Documentary",
+        styleLabel = "Primary • 48 Laws",
         geminiVoiceName = "Charon",
-        stylePromptHint = "deep, authoritative cinematic documentary narrator",
-        defaultRate = 0.94f,
-        defaultPitch = 0.86f,
-        preferFemaleTts = false,
-    ),
-    PUCK(
-        displayName = "Puck",
-        genderTag = "Male",
-        styleLabel = "Energetic Creator",
-        geminiVoiceName = "Puck",
-        stylePromptHint = "upbeat, energetic, engaging social media creator",
-        defaultRate = 1.08f,
-        defaultPitch = 1.02f,
-        preferFemaleTts = false,
-    ),
-    AOEDE(
-        displayName = "Aoede",
-        genderTag = "Female",
-        styleLabel = "Calm & Poetic",
-        geminiVoiceName = "Aoede",
-        stylePromptHint = "gentle, calm, melodic and poetic storyteller",
-        defaultRate = 0.92f,
-        defaultPitch = 1.02f,
-        preferFemaleTts = true,
-    ),
-    FENRIR(
-        displayName = "Fenrir",
-        genderTag = "Male",
-        styleLabel = "Bold Trailer",
-        geminiVoiceName = "Fenrir",
-        stylePromptHint = "bold, dramatic, intense movie-trailer voiceover",
-        defaultRate = 0.95f,
-        defaultPitch = 0.84f,
-        preferFemaleTts = false,
-    ),
-    LEDA(
-        displayName = "Leda",
-        genderTag = "Female",
-        styleLabel = "Youthful Reels",
-        geminiVoiceName = "Leda",
-        stylePromptHint = "bright, youthful, friendly short-video creator",
-        defaultRate = 1.06f,
-        defaultPitch = 1.08f,
-        preferFemaleTts = true,
-    ),
-    ORUS(
-        displayName = "Orus",
-        genderTag = "Male",
-        styleLabel = "News Anchor",
-        geminiVoiceName = "Orus",
-        stylePromptHint = "crisp, confident, steady broadcast news anchor",
-        defaultRate = 1.0f,
-        defaultPitch = 0.93f,
-        preferFemaleTts = false,
-    ),
-    ZEPHYR(
-        displayName = "Zephyr",
-        genderTag = "Female",
-        styleLabel = "Modern Bright",
-        geminiVoiceName = "Zephyr",
-        stylePromptHint = "bright, modern, articulate explainer voice",
-        defaultRate = 1.02f,
-        defaultPitch = 1.05f,
-        preferFemaleTts = true,
-    ),
-    ACHIRD(
-        displayName = "Achird",
-        genderTag = "Male",
-        styleLabel = "Friendly Story",
-        geminiVoiceName = "Achird",
-        stylePromptHint = "friendly, natural, conversational storyteller",
-        defaultRate = 1.0f,
-        defaultPitch = 0.98f,
-        preferFemaleTts = false,
-    ),
-    SULAFAT(
-        displayName = "Sulafat",
-        genderTag = "Female",
-        styleLabel = "Warm Storyteller",
-        geminiVoiceName = "Sulafat",
-        stylePromptHint = "rich, warm, empathetic audiobook storyteller",
-        defaultRate = 0.96f,
-        defaultPitch = 0.98f,
-        preferFemaleTts = true,
-    ),
-    ALGENIB(
-        displayName = "Algenib",
-        genderTag = "Male",
-        styleLabel = "Deep Mystery",
-        geminiVoiceName = "Algenib",
-        stylePromptHint = "low, gravelly, suspenseful mystery narrator",
+        stylePromptHint = "very deep, rich, slow and controlled cinematic documentary narrator ideal for The 48 Laws of Power",
+        isPrimary = true,
         defaultRate = 0.90f,
-        defaultPitch = 0.82f,
+        defaultPitch = 0.88f,
         preferFemaleTts = false,
     ),
-    GACRUX(
-        displayName = "Gacrux",
-        genderTag = "Female",
-        styleLabel = "Classic Narrator",
-        geminiVoiceName = "Gacrux",
-        stylePromptHint = "mature, poised, classic documentary narrator",
+    DARK_MYSTERIOUS_MALE(
+        displayName = "Dark Mysterious Male",
+        genderTag = "Male",
+        styleLabel = "Primary • Psychology",
+        geminiVoiceName = "Algenib",
+        stylePromptHint = "deep, gravelly, mysterious, suspenseful psychological narrator for manipulation, power, and strategy",
+        isPrimary = true,
+        defaultRate = 0.89f,
+        defaultPitch = 0.85f,
+        preferFemaleTts = false,
+    ),
+    ROYAL_HISTORICAL_MALE(
+        displayName = "Royal Historical Male",
+        genderTag = "Male",
+        styleLabel = "Imperial • History",
+        geminiVoiceName = "Orus",
+        stylePromptHint = "authoritative, stately imperial documentary voice suited for ancient kings, emperors, and empires",
+        defaultRate = 0.92f,
+        defaultPitch = 0.90f,
+        preferFemaleTts = false,
+    ),
+    POWERFUL_NARRATOR_MALE(
+        displayName = "Powerful Narrator Male",
+        genderTag = "Male",
+        styleLabel = "Bold • Commanding",
+        geminiVoiceName = "Alnilam",
+        stylePromptHint = "strong, confident, firm, commanding documentary narration with clear weight and presence",
+        defaultRate = 0.96f,
+        defaultPitch = 0.91f,
+        preferFemaleTts = false,
+    ),
+    EMOTIONAL_STORYTELLING_MALE(
+        displayName = "Emotional Storytelling Male",
+        genderTag = "Male",
+        styleLabel = "Warm • Expressive",
+        geminiVoiceName = "Enceladus",
+        stylePromptHint = "intimate, expressive, natural emotional storytelling voice with subtle human vulnerability",
+        defaultRate = 0.94f,
+        defaultPitch = 0.97f,
+        preferFemaleTts = false,
+    ),
+    PROFESSIONAL_DOCUMENTARY_MALE(
+        displayName = "Professional Documentary Male",
+        genderTag = "Male",
+        styleLabel = "Clear • Analytical",
+        geminiVoiceName = "Sadaltager",
+        stylePromptHint = "clear, intelligent, knowledgeable, broadcast-grade documentary narration",
+        defaultRate = 1.0f,
+        defaultPitch = 0.95f,
+        preferFemaleTts = false,
+    ),
+    CALM_NARRATOR_MALE(
+        displayName = "Calm Narrator Male",
+        genderTag = "Male",
+        styleLabel = "Smooth • Relaxed",
+        geminiVoiceName = "Algieba",
+        stylePromptHint = "smooth, calm, relaxed, velvety storytelling narration",
+        defaultRate = 0.92f,
+        defaultPitch = 0.95f,
+        preferFemaleTts = false,
+    ),
+    BRITISH_DOCUMENTARY_MALE(
+        displayName = "British Documentary Male",
+        genderTag = "Male",
+        styleLabel = "UK • Refined",
+        geminiVoiceName = "Rasalgethi",
+        stylePromptHint = "refined, intelligent, articulate British BBC-style documentary narrator",
+        accentHint = "en-GB",
         defaultRate = 0.96f,
         defaultPitch = 0.94f,
+        preferFemaleTts = false,
+    ),
+    AMERICAN_DOCUMENTARY_MALE(
+        displayName = "American Documentary Male",
+        genderTag = "Male",
+        styleLabel = "US • Crisp",
+        geminiVoiceName = "Iapetus",
+        stylePromptHint = "clear, crisp, modern American Netflix-style documentary narrator",
+        accentHint = "en-US",
+        defaultRate = 0.99f,
+        defaultPitch = 0.96f,
+        preferFemaleTts = false,
+    ),
+
+    // ── 8 PREMIUM FEMALE VOICES (each backed by a unique real Gemini 3.1 Flash TTS voice) ──
+    DEEP_CINEMATIC_FEMALE(
+        displayName = "Deep Cinematic Female",
+        genderTag = "Female",
+        styleLabel = "Rich • Cinematic",
+        geminiVoiceName = "Gacrux",
+        stylePromptHint = "mature, deep, poised, cinematic female documentary narrator",
+        defaultRate = 0.92f,
+        defaultPitch = 0.93f,
         preferFemaleTts = true,
     ),
+    DARK_MYSTERIOUS_FEMALE(
+        displayName = "Dark Mysterious Female",
+        genderTag = "Female",
+        styleLabel = "Suspense • Dark",
+        geminiVoiceName = "Vindemiatrix",
+        stylePromptHint = "haunting, composed, mysterious, suspenseful female narrator for dark psychology",
+        defaultRate = 0.90f,
+        defaultPitch = 0.95f,
+        preferFemaleTts = true,
+    ),
+    POWERFUL_DOCUMENTARY_FEMALE(
+        displayName = "Powerful Documentary Female",
+        genderTag = "Female",
+        styleLabel = "Firm • Commanding",
+        geminiVoiceName = "Kore",
+        stylePromptHint = "firm, authoritative, compelling female documentary host",
+        defaultRate = 0.97f,
+        defaultPitch = 0.99f,
+        preferFemaleTts = true,
+    ),
+    EMOTIONAL_STORYTELLING_FEMALE(
+        displayName = "Emotional Storytelling Female",
+        genderTag = "Female",
+        styleLabel = "Warm • Moving",
+        geminiVoiceName = "Sulafat",
+        stylePromptHint = "warm, empathetic, deeply moving female audiobook and documentary storyteller",
+        defaultRate = 0.94f,
+        defaultPitch = 1.0f,
+        preferFemaleTts = true,
+    ),
+    CALM_NARRATOR_FEMALE(
+        displayName = "Calm Narrator Female",
+        genderTag = "Female",
+        styleLabel = "Soft • Serene",
+        geminiVoiceName = "Achernar",
+        stylePromptHint = "soft, calm, soothing, measured female documentary narrator",
+        defaultRate = 0.91f,
+        defaultPitch = 1.02f,
+        preferFemaleTts = true,
+    ),
+    PROFESSIONAL_DOCUMENTARY_FEMALE(
+        displayName = "Professional Documentary Female",
+        genderTag = "Female",
+        styleLabel = "Clear • Crisp",
+        geminiVoiceName = "Erinome",
+        stylePromptHint = "clear, articulate, intelligent broadcast documentary female narrator",
+        defaultRate = 1.0f,
+        defaultPitch = 1.01f,
+        preferFemaleTts = true,
+    ),
+    BRITISH_DOCUMENTARY_FEMALE(
+        displayName = "British Documentary Female",
+        genderTag = "Female",
+        styleLabel = "UK • Refined",
+        geminiVoiceName = "Despina",
+        stylePromptHint = "smooth, poised, articulate British documentary female narrator",
+        accentHint = "en-GB",
+        defaultRate = 0.96f,
+        defaultPitch = 1.0f,
+        preferFemaleTts = true,
+    ),
+    AMERICAN_DOCUMENTARY_FEMALE(
+        displayName = "American Documentary Female",
+        genderTag = "Female",
+        styleLabel = "US • Modern",
+        geminiVoiceName = "Zephyr",
+        stylePromptHint = "bright, clear, modern American documentary female narrator",
+        accentHint = "en-US",
+        defaultRate = 1.0f,
+        defaultPitch = 1.03f,
+        preferFemaleTts = true,
+    );
+
+    companion object {
+        val maleVoices: List<VoicePersona>
+            get() = entries.filter { !it.preferFemaleTts }
+
+        val femaleVoices: List<VoicePersona>
+            get() = entries.filter { it.preferFemaleTts }
+
+        fun fromStorage(raw: String?): VoicePersona {
+            if (raw.isNullOrBlank()) return DEEP_CINEMATIC_MALE
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }?.let { return it }
+            return when (raw.uppercase()) {
+                "CHARON" -> DEEP_CINEMATIC_MALE
+                "ALGENIB" -> DARK_MYSTERIOUS_MALE
+                "ORUS" -> ROYAL_HISTORICAL_MALE
+                "FENRIR" -> POWERFUL_NARRATOR_MALE
+                "ACHIRD" -> EMOTIONAL_STORYTELLING_MALE
+                "PUCK" -> AMERICAN_DOCUMENTARY_MALE
+                "GACRUX" -> DEEP_CINEMATIC_FEMALE
+                "AOEDE" -> CALM_NARRATOR_FEMALE
+                "KORE" -> POWERFUL_DOCUMENTARY_FEMALE
+                "SULAFAT" -> EMOTIONAL_STORYTELLING_FEMALE
+                "ZEPHYR", "LEDA" -> AMERICAN_DOCUMENTARY_FEMALE
+                else -> DEEP_CINEMATIC_MALE
+            }
+        }
+    }
 }
+
+enum class NarrationEmotion(val label: String, val deliveryHint: String) {
+    NEUTRAL("Neutral", "balanced, poised documentary neutrality"),
+    SERIOUS("Serious", "grave, serious, focused tone with weight on key nouns"),
+    MYSTERIOUS("Mysterious", "low, hushed, enigmatic and psychologically intriguing delivery"),
+    DRAMATIC("Dramatic", "heightened theatrical cadence with commanding pauses"),
+    SUSPENSEFUL("Suspenseful", "slow, taut, anticipatory suspense building tension"),
+    EMOTIONAL("Emotional", "warm, resonant, deeply felt human emotion"),
+    CONFIDENT("Confident", "steady, assured, unwavering conviction"),
+    AUTHORITATIVE("Authoritative", "imperial, firm, decisive voice of authority"),
+    INSPIRATIONAL("Inspirational", "uplifting, purposeful, quietly empowering tone"),
+    SAD("Sad", "somber, reflective, gentle melancholy"),
+    CALM("Calm", "smooth, unhurried, peaceful clarity"),
+    AGGRESSIVE("Aggressive", "sharp, forceful, urgent intensity"),
+}
+
+data class VoiceEngineSettings(
+    val is48LawsCinematicMode: Boolean = false,
+    val voiceVolume: Float = 1.0f,
+    val emotionIntensity: Float = 0.75f,
+    val pauseDurationMs: Int = 450,
+    val pronunciationHint: String = "",
+    val naturalSpeechMode: Boolean = true,
+    val dramaticDeliveryMode: Boolean = false,
+)
 
 enum class CustomVoiceMode(val label: String, val subtitle: String) {
     MATCH_VOICE_STYLE(
@@ -188,7 +301,7 @@ data class CustomVoiceProfile(
     val createdAtMs: Long = System.currentTimeMillis(),
 ) {
     val matchedPersona: VoicePersona
-        get() = runCatching { VoicePersona.valueOf(matchedPersonaName) }.getOrDefault(VoicePersona.KORE)
+        get() = VoicePersona.fromStorage(matchedPersonaName)
 }
 
 enum class AspectRatioOption(
@@ -211,6 +324,7 @@ enum class VisualStyle(
 ) {
     DARK_BOX_EDITION("Dark Box", 0xFFD92B2B, 0xFFF0F0F0, 0xFF000000, isDarkFramed = true),
     DARK_VIRAL_FRAME("Viral Frame", 0xFFE5322D, 0xFFFFFFFF, 0xFF000000, isDarkFramed = true),
+    POWER_48_LAWS("48 Laws Navy", 0xFFD4AF37, 0xFF93B4E8, 0xFF040812, isDarkFramed = true),
     KINETIC_NEON("Kinetic Neon", 0xFFFF6B4A, 0xFF22D3EE, 0xFF0B0E14),
     EDITORIAL_LUXE("Editorial Luxe", 0xFFFBBF24, 0xFFF8FAFC, 0xFF141218),
     CYBER_WAVE("Cyber Wave", 0xFF38BDF8, 0xFFA855F7, 0xFF080D1A),
@@ -265,14 +379,34 @@ enum class TransitionType(val label: String) {
     WIPE_UP("Reveal Up"),
 }
 
+enum class CameraMovement(val label: String) {
+    SLOW_ZOOM_IN("Slow Zoom In"),
+    SLOW_ZOOM_OUT("Slow Zoom Out"),
+    DOLLY_LEFT("Dolly Left"),
+    DOLLY_RIGHT("Dolly Right"),
+    PAN_UP("Tilt Up"),
+    STATIC_HOLD("Steady Hold"),
+}
+
+enum class BackgroundSoundCue(val label: String) {
+    DARK_DRONE("Dark Drone"),
+    TENSION_PULSE("Tension Pulse"),
+    ROYAL_CHAMBER("Royal Chamber"),
+    RISING_SWELL("Rising Swell"),
+    QUIET_ATMOSPHERE("Quiet Atmosphere"),
+}
+
 enum class VoiceLanguageOption(
     val label: String,
     val localeTag: String,
 ) {
     AUTO("Auto Detect", "auto"),
+    BENGALI_BD("বাংলা (BD)", "bn-BD"),
+    BENGALI_IN("বাংলা (IN)", "bn-IN"),
     ENGLISH_US("English (US)", "en-US"),
-    BENGALI_BD("বাংলা (Bengali)", "bn-BD"),
+    ENGLISH_GB("English (UK)", "en-GB"),
     HINDI_IN("हिन्दी (Hindi)", "hi-IN"),
+    ARABIC("العربية (Arabic)", "ar-EG"),
 }
 
 data class ClipCandidate(
@@ -305,6 +439,11 @@ data class SceneItem(
     val energyLevel: Int = 5,
     val visualReason: String = "",
     val psychologyAnimation: PsychologyAnimationType = PsychologyAnimationType.NONE,
+    val visualDescription: String = "",
+    val cameraMovement: CameraMovement = CameraMovement.SLOW_ZOOM_IN,
+    val backgroundSoundCue: BackgroundSoundCue = BackgroundSoundCue.DARK_DRONE,
+    val qcPassed: Boolean = true,
+    val narrationEmotion: NarrationEmotion = NarrationEmotion.SERIOUS,
 )
 
 data class VideoProject(
@@ -316,14 +455,18 @@ data class VideoProject(
     val aspectRatio: AspectRatioOption,
     val visualStyle: VisualStyle,
     val voiceLanguage: VoiceLanguageOption,
-    val voicePersona: VoicePersona = VoicePersona.KORE,
-    val speechRate: Float = 1.0f,
-    val speechPitch: Float = 1.0f,
+    val voicePersona: VoicePersona = VoicePersona.DEEP_CINEMATIC_MALE,
+    val speechRate: Float = 0.94f,
+    val speechPitch: Float = 0.92f,
     val detectedLocaleTag: String = "en-US",
     val customVoiceAudioPath: String? = null,
     val customVoiceMode: CustomVoiceMode = CustomVoiceMode.MATCH_VOICE_STYLE,
     val showCaptions: Boolean = true,
     val enableAmbientMusic: Boolean = false,
+    val directorNotes: String = "",
+    val isPower48Theme: Boolean = false,
+    val qcSummary: String = "",
+    val voiceVolume: Float = 1.0f,
     val scenes: List<SceneItem> = emptyList(),
     val exportedMp4Path: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),

@@ -13,6 +13,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import com.example.data.model.CameraMovement
 import com.example.data.model.MotionTemplate
 import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
@@ -89,6 +90,7 @@ object MotionGraphicsRenderer {
                 bmp = bmp,
                 progress = if (frames.size > 1 && isRealClipsFocus) p * 0.35f else p,
                 sceneIndex = sceneNumber,
+                cameraMovement = scene.cameraMovement,
             )
         } else {
             drawAtmosphericGradient(canvas, w, h, accentColor, secondaryColor, bgColor, p)
@@ -166,11 +168,22 @@ object MotionGraphicsRenderer {
     ) {
         val minDim = min(w, h)
         val isBoxStyle = visualStyle == VisualStyle.DARK_BOX_EDITION
+        val isPower48 = visualStyle == VisualStyle.POWER_48_LAWS
         val crimson = visualStyle.primaryHex.toInt()
         val isPortrait = h >= w * 1.15f
 
-        // 1. Pure pitch-black background canvas
-        canvas.drawColor(Color.BLACK)
+        // 1. Pitch-black background, or deep black-to-navy cinematic gradient for 48 Laws of Power
+        if (isPower48) {
+            val navyBg = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(Color.rgb(3, 6, 14), Color.rgb(9, 18, 36), Color.rgb(3, 5, 11)),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, w, h, Paint().apply { shader = navyBg })
+        } else {
+            canvas.drawColor(Color.BLACK)
+        }
 
         // 2. Compute centered framed window geometry
         val frameW = if (isPortrait) w * 0.90f else w * 0.56f
@@ -231,7 +244,15 @@ object MotionGraphicsRenderer {
                 progress = if (frames.size > 1) p * 0.55f else p,
                 sceneIndex = sceneNumber,
                 energyLevel = energy,
+                cameraMovement = scene.cameraMovement,
             )
+            if (isPower48) {
+                // Subtle deep-navy film color grading wash over visual frames
+                canvas.drawRect(
+                    frameRect,
+                    Paint().apply { color = Color.argb(46, 6, 16, 40) },
+                )
+            }
             // Layer translucent psychological animation motif directly over AI Art / clips
             if (psychAnim != PsychologyAnimationType.NONE) {
                 PsychologyAnimations.draw(
@@ -379,9 +400,16 @@ object MotionGraphicsRenderer {
 
         canvas.restore()
 
-        // 4. Outer frame border for Dark Box style (crisp distressed thin white rectangular frame)
+        // 4. Outer frame border for Dark Box or regal antique-gold hairline for 48 Laws
         if (isBoxStyle) {
             drawDistressedWhiteBorder(canvas, frameRect, minDim, sceneNumber)
+        } else if (isPower48) {
+            val goldFrame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(175, 212, 175, 55)
+                style = Paint.Style.STROKE
+                strokeWidth = maxOf(1.8f, minDim * 0.0042f)
+            }
+            canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, goldFrame)
         }
 
         // 5. Persistent rock-steady top header text
@@ -432,22 +460,27 @@ object MotionGraphicsRenderer {
         progress: Float,
         sceneIndex: Int,
         energyLevel: Int = 5,
+        cameraMovement: CameraMovement = CameraMovement.SLOW_ZOOM_IN,
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
         val baseScale = maxOf(rect.width() / bw, rect.height() / bh)
-        val zoomSpan = 0.05f + (energyLevel.coerceIn(1, 10) / 10f) * 0.10f
-        val zoom = if (sceneIndex % 2 == 0) {
-            1.02f + zoomSpan * progress
-        } else {
-            (1.02f + zoomSpan) - zoomSpan * progress
+        val zoomSpan = 0.06f + (energyLevel.coerceIn(1, 10) / 10f) * 0.09f
+        val (zoom, panXFrac, panYFrac) = when (cameraMovement) {
+            CameraMovement.SLOW_ZOOM_IN -> Triple(1.02f + zoomSpan * progress, 0f, 0f)
+            CameraMovement.SLOW_ZOOM_OUT -> Triple((1.02f + zoomSpan) - zoomSpan * progress, 0f, 0f)
+            CameraMovement.DOLLY_LEFT -> Triple(1.12f, 0.35f - 0.70f * progress, 0f)
+            CameraMovement.DOLLY_RIGHT -> Triple(1.12f, -0.35f + 0.70f * progress, 0f)
+            CameraMovement.PAN_UP -> Triple(1.13f, 0f, 0.32f - 0.64f * progress)
+            CameraMovement.STATIC_HOLD -> Triple(1.03f + 0.018f * sin(progress * PI).toFloat(), 0f, 0f)
         }
         val scale = baseScale * zoom
         val scaledW = bw * scale
         val scaledH = bh * scale
-        val panX = ((sceneIndex % 3) - 1) * (scaledW - rect.width()) * 0.22f * progress
-        val left = rect.centerX() - scaledW / 2f + panX
-        val top = rect.centerY() - scaledH / 2f
+        val maxPanX = ((scaledW - rect.width()) * 0.5f).coerceAtLeast(0f)
+        val maxPanY = ((scaledH - rect.height()) * 0.5f).coerceAtLeast(0f)
+        val left = rect.centerX() - scaledW / 2f + maxPanX * panXFrac
+        val top = rect.centerY() - scaledH / 2f + maxPanY * panYFrac
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         canvas.drawBitmap(bmp, null, RectF(left, top, left + scaledW, top + scaledH), paint)
     }
@@ -705,21 +738,26 @@ object MotionGraphicsRenderer {
         bmp: Bitmap,
         progress: Float,
         sceneIndex: Int,
+        cameraMovement: CameraMovement = CameraMovement.SLOW_ZOOM_IN,
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
         val baseScale = maxOf(w / bw, h / bh)
-        val zoom = if (sceneIndex % 2 == 0) {
-            1.02f + 0.10f * progress
-        } else {
-            1.12f - 0.10f * progress
+        val (zoom, panXFrac, panYFrac) = when (cameraMovement) {
+            CameraMovement.SLOW_ZOOM_IN -> Triple(1.02f + 0.11f * progress, 0f, 0f)
+            CameraMovement.SLOW_ZOOM_OUT -> Triple(1.13f - 0.11f * progress, 0f, 0f)
+            CameraMovement.DOLLY_LEFT -> Triple(1.12f, 0.34f - 0.68f * progress, 0f)
+            CameraMovement.DOLLY_RIGHT -> Triple(1.12f, -0.34f + 0.68f * progress, 0f)
+            CameraMovement.PAN_UP -> Triple(1.12f, 0f, 0.30f - 0.60f * progress)
+            CameraMovement.STATIC_HOLD -> Triple(1.03f + 0.015f * sin(progress * PI).toFloat(), 0f, 0f)
         }
         val scale = baseScale * zoom
         val scaledW = bw * scale
         val scaledH = bh * scale
-        val panX = ((sceneIndex % 3) - 1) * (scaledW - w) * 0.25f * progress
-        val left = (w - scaledW) / 2f + panX
-        val top = (h - scaledH) / 2f
+        val maxPanX = ((scaledW - w) * 0.5f).coerceAtLeast(0f)
+        val maxPanY = ((scaledH - h) * 0.5f).coerceAtLeast(0f)
+        val left = (w - scaledW) / 2f + maxPanX * panXFrac
+        val top = (h - scaledH) / 2f + maxPanY * panYFrac
 
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         canvas.drawBitmap(bmp, null, RectF(left, top, left + scaledW, top + scaledH), paint)
