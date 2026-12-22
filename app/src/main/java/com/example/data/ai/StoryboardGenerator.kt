@@ -160,12 +160,14 @@ class StoryboardGenerator {
 
     private val systemDirectorInstruction = content {
         text(
-            "You are an expert voiceover writer, film editor, and motion graphics director. " +
+            "You are a CapCut-style documentary video editor, voiceover director, and motion-graphics artist. " +
+                "Break every script or topic into brisk, engaging visual beats (around 3.5 to 6.5 seconds per clip for shorts/reels, " +
+                "and 5 to 9 seconds per clip for 2-5 minute documentaries) so multiple distinct real video clips stitch together dynamically like a professional documentary. " +
                 "For clipSearchQuery and fallbackClipQuery, ALWAYS use short, literal, widely filmed English nouns " +
-                "(1-2 words max, like 'ocean waves', 'train night', 'solar panel', 'rocket launch', 'forest mist') " +
-                "that reliably return real stock footage on Wikimedia Commons — NEVER use abstract or poetic phrases. " +
-                "Do this even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or another language. " +
-                "When asked for longer videos (60 seconds to 5 minutes), write rich, complete multi-sentence narration segments so total spoken duration genuinely matches the requested length."
+                "(1-2 words max, like 'ocean waves', 'train night', 'solar panel', 'rocket launch', 'forest mist', 'dhaka street', 'rain window') " +
+                "that reliably return real stock footage on Wikimedia Commons — NEVER repeat the same clipSearchQuery across consecutive beats, and NEVER use abstract or poetic phrases. " +
+                "Always output English clipSearchQuery/fallbackClipQuery even when narrationText, motionHeadline, and captionSubtitle are in Bengali, Hindi, or mixed Bangla-English. " +
+                "Write natural, documentary-grade voiceover narration in authentic Bengali (bn-BD) when requested in Bengali/Banglish, crisp English (en-US) when requested in English, and preserve mixed bilingual words smoothly."
         )
     }
 
@@ -303,9 +305,9 @@ class StoryboardGenerator {
         voiceLanguage: VoiceLanguageOption,
     ): StoryboardPlan {
         val wordCount = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val targetSceneCount = (wordCount / 18).coerceIn(4, 24)
+        val targetSceneCount = (wordCount / 11).coerceIn(5, 28)
         val prompt = buildString {
-            appendLine("Create a $targetSceneCount-scene motion-graphics video storyboard covering EVERY part of this user script:")
+            appendLine("Turn this script into a CapCut-style multi-clip documentary video with $targetSceneCount fast-paced visual beats covering EVERY single sentence without dropping any text:")
             appendLine("---")
             appendLine(script.trim())
             appendLine("---")
@@ -314,8 +316,11 @@ class StoryboardGenerator {
             if (voiceLanguage != VoiceLanguageOption.AUTO) {
                 appendLine("Preferred narration locale: ${voiceLanguage.localeTag}")
             }
-            appendLine("Preserve all of the user's script text and language across the scenes' narrationText without truncating.")
-            appendLine("CRITICAL for clipSearchQuery & fallbackClipQuery: use short, literal 1-2 word English nouns that exist as real stock video footage (e.g., 'city street', 'ocean waves', 'sunrise clouds'), with NO poetic phrasing.")
+            appendLine("Editing rules:")
+            appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second documentary cuts so different real video clips continuously play behind the narrator.")
+            appendLine("- Preserve ALL of the user's script text and original language (Bengali, English, or mixed Bangla-English) across narrationText.")
+            appendLine("- Give EVERY scene a DIFFERENT, concrete 1-2 word English clipSearchQuery (e.g., 'city street', 'ocean waves', 'sunrise clouds', 'clock ticking', 'crowd walking') and a 1-word fallbackClipQuery so every cut displays fresh real footage.")
+            appendLine("- Prefer CINEMATIC_CAPTION and LOWER_THIRD_SPLIT templates so real documentary footage remains front-and-center with crisp word-by-word captions.")
         }
 
         val rawJson = streamStructuredJson(prompt)
@@ -323,7 +328,7 @@ class StoryboardGenerator {
             rawJson = rawJson,
             visualStyle = visualStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = null,
+            defaultTemplateOverride = MotionTemplate.CINEMATIC_CAPTION,
             explicitScript = script.trim(),
         )
     }
@@ -338,29 +343,33 @@ class StoryboardGenerator {
     ): StoryboardPlan {
         val safeSeconds = targetSeconds.coerceIn(15, 300)
         val sceneCount = when {
-            safeSeconds <= 20 -> "3 to 4"
-            safeSeconds <= 45 -> "5 to 7"
-            safeSeconds <= 75 -> "8 to 10"
-            safeSeconds <= 135 -> "12 to 15"
-            safeSeconds <= 200 -> "15 to 19"
-            else -> "18 to 24"
+            safeSeconds <= 20 -> "4 to 5"
+            safeSeconds <= 45 -> "6 to 9"
+            safeSeconds <= 75 -> "10 to 13"
+            safeSeconds <= 135 -> "15 to 19"
+            safeSeconds <= 200 -> "19 to 23"
+            else -> "22 to 28"
         }
         val approxTotalWords = (safeSeconds * 2.3f).toInt()
         val prompt = buildString {
-            appendLine("The user gave a video topic/prompt:")
+            appendLine("The user gave a documentary video topic/prompt:")
             appendLine("\"${topicPrompt.trim()}\"")
             appendLine()
-            appendLine("Task:")
-            appendLine("1. Write an engaging, natural spoken voiceover narration lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
-            if (voiceLanguage != VoiceLanguageOption.AUTO) {
+            appendLine("Task (CapCut-style Multi-Clip Documentary):")
+            appendLine("1. Write an engaging, human-sounding documentary voiceover script lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
+            if (voiceLanguage == VoiceLanguageOption.BENGALI_BD) {
+                appendLine("   Write narrationText, motionHeadline, and captionSubtitle in natural, expressive Bangladeshi Bengali (bn-BD). Natural English technical terms are okay where appropriate.")
+            } else if (voiceLanguage == VoiceLanguageOption.ENGLISH_US) {
+                appendLine("   Write narrationText, motionHeadline, and captionSubtitle in crisp, natural documentary English (en-US).")
+            } else if (voiceLanguage != VoiceLanguageOption.AUTO) {
                 appendLine("   Write narrationText, motionHeadline, and captionSubtitle in language locale ${voiceLanguage.localeTag}.")
             } else {
-                appendLine("   Match the language of the user's topic prompt (e.g., if Bengali/Banglish request for Bengali, write natural Bengali; if English, write English).")
+                appendLine("   Match the language of the user's topic prompt (if written in Bengali or Banglish asking for Bangla, write natural Bengali; if English, write crisp English).")
             }
-            appendLine("2. Split the voiceover into $sceneCount sequential spoken beats (scenes). For longer videos, give each scene 1 to 3 rich spoken sentences (~8-15 seconds per scene) so total audio reaches ~$safeSeconds seconds.")
-            appendLine("3. For EACH voice beat, pick distinct, short, concrete 1-2 word English nouns for clipSearchQuery (e.g., 'rain street', 'galaxy stars', 'coral reef', 'solar panel') and a single broad English noun for fallbackClipQuery (e.g., 'rain', 'space', 'ocean', 'energy') so real video footage is reliably found and matched to the voice.")
+            appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) so the footage changes constantly like a CapCut documentary edit.")
+            appendLine("3. For EACH beat, assign a UNIQUE, short, concrete 1-2 word English noun query for clipSearchQuery (e.g., 'rain street', 'galaxy stars', 'coral reef', 'solar panel', 'cargo ship') and a single broad English noun for fallbackClipQuery (e.g., 'rain', 'space', 'ocean', 'energy', 'ship'). NEVER repeat the same query in back-to-back beats.")
             appendLine("4. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${visualStyle.label}.")
-            appendLine("5. Prefer CINEMATIC_CAPTION or LOWER_THIRD_SPLIT motion templates so the real video clips remain clearly visible behind the voice-synced captions.")
+            appendLine("5. Prefer CINEMATIC_CAPTION or LOWER_THIRD_SPLIT motion templates so the stitched real video clips remain clearly visible behind the documentary captions.")
         }
 
         val rawJson = streamStructuredJson(prompt)
@@ -448,10 +457,16 @@ class StoryboardGenerator {
         }
 
         val assembledScript = explicitScript ?: scenes.joinToString(" ") { it.narrationText }
+        val resolvedLocale = when {
+            voiceLanguage != VoiceLanguageOption.AUTO -> voiceLanguage.localeTag
+            assembledScript.any { it in '\u0980'..'\u09FF' } -> "bn-BD"
+            assembledScript.any { it in '\u0900'..'\u097F' } -> "hi-IN"
+            else -> detectedLocale
+        }
 
         return StoryboardPlan(
             title = title,
-            detectedLocaleTag = detectedLocale,
+            detectedLocaleTag = resolvedLocale,
             assembledScript = assembledScript,
             scenes = scenes,
         )

@@ -103,6 +103,9 @@ object MotionGraphicsRenderer {
 
         // 6. Top scene progress pills (always pinned cleanly above transitions)
         drawStoryProgressHeader(canvas, w, h, accentColor, sceneNumber, totalScenes, p, globalProgress)
+        if (isRealClipsFocus) {
+            drawDocumentaryCutBadge(canvas, w, h, accentColor, sceneNumber, totalScenes)
+        }
     }
 
     private fun applyEntryTransition(
@@ -516,44 +519,130 @@ object MotionGraphicsRenderer {
         accent: Int,
         p: Float,
     ) {
-        if (subtitle.isBlank()) return
+        val clean = subtitle.trim()
+        if (clean.isBlank()) return
         val minDim = min(w, h)
-        val padX = w * 0.08f
-        val boxTop = h * 0.76f
-        val alpha = ((p / 0.18f).coerceIn(0f, 1f) * 215).toInt()
+        val padX = w * 0.075f
+        val boxTop = h * 0.74f
+        val fadeIn = (p / 0.12f).coerceIn(0f, 1f)
+        val alpha = (fadeIn * 224).toInt()
 
         val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(alpha, 12, 16, 26)
+            color = Color.argb(alpha, 10, 13, 22)
         }
-        val accentDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = withAlpha(accent, alpha)
-        }
-        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((alpha * 1.15f).toInt().coerceAtMost(255), 243, 246, 252)
-            textSize = minDim * 0.036f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(accent, (fadeIn * 145).toInt())
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(1.5f, minDim * 0.003f)
         }
 
-        val maxTextW = (w - padX * 2f - minDim * 0.08f).toInt().coerceAtLeast(80)
-        val layout = StaticLayout.Builder.obtain(subtitle, 0, subtitle.length, textPaint, maxTextW)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        // Build CapCut-style progressive karaoke word highlight spannable
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val activeWordIdx = if (words.size > 1) {
+            (p * words.size * 0.96f).toInt().coerceIn(0, words.lastIndex)
+        } else {
+            0
+        }
+        val displayText = if (words.size > 18) {
+            // Keep captions snappy & readable by showing a sliding 14-word documentary window
+            val windowSize = 14
+            val startIdx = (activeWordIdx - windowSize / 2).coerceIn(0, (words.size - windowSize).coerceAtLeast(0))
+            val endIdx = (startIdx + windowSize).coerceAtMost(words.size)
+            val slice = words.subList(startIdx, endIdx)
+            val localActive = (activeWordIdx - startIdx).coerceIn(0, slice.lastIndex)
+            buildHighlightedSpannable(slice, localActive, accent, alpha)
+        } else {
+            buildHighlightedSpannable(words, activeWordIdx, accent, alpha)
+        }
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(255, 244, 247, 252)
+            textSize = minDim * 0.041f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(minDim * 0.006f, 0f, minDim * 0.003f, Color.argb(180, 0, 0, 0))
+        }
+
+        val maxTextW = (w - padX * 2f - minDim * 0.07f).toInt().coerceAtLeast(80)
+        val layout = StaticLayout.Builder.obtain(displayText, 0, displayText.length, textPaint, maxTextW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.15f)
             .setMaxLines(3)
             .build()
 
-        val boxH = layout.height + minDim * 0.045f
+        val boxH = layout.height + minDim * 0.046f
         val rect = RectF(padX, boxTop, w - padX, boxTop + boxH)
-        canvas.drawRoundRect(rect, minDim * 0.024f, minDim * 0.024f, boxPaint)
-        canvas.drawCircle(
-            rect.left + minDim * 0.03f,
-            rect.top + minDim * 0.04f,
-            minDim * 0.008f,
-            accentDot,
-        )
+        canvas.drawRoundRect(rect, minDim * 0.026f, minDim * 0.026f, boxPaint)
+        canvas.drawRoundRect(rect, minDim * 0.026f, minDim * 0.026f, borderPaint)
 
         canvas.save()
-        canvas.translate(rect.left + minDim * 0.055f, rect.top + minDim * 0.022f)
+        canvas.translate(rect.left + minDim * 0.035f, rect.top + minDim * 0.023f)
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    private fun buildHighlightedSpannable(
+        words: List<String>,
+        activeIndex: Int,
+        accent: Int,
+        alpha: Int,
+    ): android.text.SpannableStringBuilder {
+        val builder = android.text.SpannableStringBuilder()
+        val dimWhite = Color.argb((alpha * 0.72f).toInt().coerceIn(90, 210), 218, 226, 238)
+        val brightWhite = Color.argb(255, 255, 255, 255)
+        words.forEachIndexed { idx, word ->
+            val start = builder.length
+            builder.append(word)
+            val end = builder.length
+            val color = when {
+                idx == activeIndex -> accent
+                idx < activeIndex -> brightWhite
+                else -> dimWhite
+            }
+            builder.setSpan(
+                android.text.style.ForegroundColorSpan(color),
+                start,
+                end,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            if (idx != words.lastIndex) {
+                builder.append(" ")
+            }
+        }
+        return builder
+    }
+
+    private fun drawDocumentaryCutBadge(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        accent: Int,
+        sceneNumber: Int,
+        totalScenes: Int,
+    ) {
+        val minDim = min(w, h)
+        val label = "CLIP ${String.format("%02d", sceneNumber + 1)}/${String.format("%02d", totalScenes)}"
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minDim * 0.024f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textW = textPaint.measureText(label)
+        val padH = minDim * 0.020f
+        val padV = minDim * 0.010f
+        val x = w * 0.05f
+        val y = h * 0.054f
+        val dotR = minDim * 0.007f
+        val rect = RectF(x, y, x + textW + padH * 2f + dotR * 3f, y + textPaint.textSize + padV * 2f)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(168, 10, 14, 24) }
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, bgPaint)
+        canvas.drawCircle(x + padH + dotR, rect.centerY(), dotR, dotPaint)
+        canvas.drawText(
+            label,
+            x + padH + dotR * 3f,
+            y + padV + textPaint.textSize * 0.84f,
+            textPaint,
+        )
     }
 
     private fun drawTagBadge(

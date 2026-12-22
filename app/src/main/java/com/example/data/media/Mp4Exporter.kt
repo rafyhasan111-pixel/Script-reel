@@ -41,7 +41,8 @@ class Mp4Exporter(
         require(scenes.isNotEmpty()) { "Project has no scenes to export." }
 
         onProgress(0.05f, "Preparing timeline & voiceover audio…")
-        val isRealClipsFocus = project.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS
+        val isRealClipsFocus = project.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS ||
+            scenes.any { !it.clipLocalPath.isNullOrBlank() || !it.userPickedUri.isNullOrBlank() }
 
         val width = project.aspectRatio.width
         val height = project.aspectRatio.height

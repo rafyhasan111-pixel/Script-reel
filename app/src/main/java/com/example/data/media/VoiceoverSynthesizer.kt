@@ -86,28 +86,42 @@ class VoiceoverSynthesizer(private val context: Context) {
         speechPitch: Float,
         persona: VoicePersona? = null,
     ) {
-        val targetLocale = Locale.forLanguageTag(localeTag)
-        val langResult = engine.setLanguage(targetLocale)
-        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-            Log.w(TAG, "Locale $localeTag unavailable ($langResult); falling back to default")
-            engine.setLanguage(Locale.US)
+        val candidatesToTry = buildList {
+            if (localeTag.startsWith("bn", ignoreCase = true)) {
+                add(Locale.forLanguageTag("bn-BD"))
+                add(Locale.forLanguageTag("bn-IN"))
+            } else if (localeTag.startsWith("hi", ignoreCase = true)) {
+                add(Locale.forLanguageTag("hi-IN"))
+            } else {
+                add(Locale.forLanguageTag(localeTag))
+            }
+            add(Locale.US)
         }
+
+        var chosenLocale = Locale.US
+        for (loc in candidatesToTry) {
+            val res = engine.setLanguage(loc)
+            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                chosenLocale = loc
+                break
+            }
+        }
+
         if (persona != null) {
             runCatching {
-                val activeLocale = engine.voice?.locale ?: targetLocale
-                val candidates = engine.voices.orEmpty().filter {
-                    it.locale.language.equals(activeLocale.language, ignoreCase = true)
+                val matchingVoices = engine.voices.orEmpty().filter {
+                    it.locale.language.equals(chosenLocale.language, ignoreCase = true)
                 }
-                if (candidates.isNotEmpty()) {
+                if (matchingVoices.isNotEmpty()) {
                     val wantFemale = persona.preferFemaleTts
-                    val matched = candidates.firstOrNull { v ->
+                    val matched = matchingVoices.firstOrNull { v ->
                         val n = v.name.lowercase()
                         if (wantFemale) {
-                            n.contains("female") || n.contains("sfg") || n.contains("tpf") || n.contains("lpf")
+                            n.contains("female") || n.contains("sfg") || n.contains("tpf") || n.contains("lpf") || n.contains("#female")
                         } else {
-                            n.contains("male") || n.contains("sfb") || n.contains("tpd") || n.contains("iom")
+                            n.contains("male") || n.contains("sfb") || n.contains("tpd") || n.contains("iom") || n.contains("#male")
                         }
-                    } ?: candidates[persona.ordinal % candidates.size]
+                    } ?: matchingVoices[persona.ordinal % matchingVoices.size]
                     engine.voice = matched
                 }
             }
@@ -136,24 +150,26 @@ class VoiceoverSynthesizer(private val context: Context) {
         val wavFile = File(outDir, "$sceneId.wav")
         if (wavFile.exists()) wavFile.delete()
 
-        // 1. Primary: Gemini 3.1 Flash TTS with selected studio persona
+        val effectiveLocale = resolveEffectiveLocaleTag(cleanText, localeTag)
+
+        // 1. Primary: Gemini 3.1 Flash TTS with explicit Bangla/English BCP-47 languageCode
         val geminiResult = trySynthesizeWithGeminiTts(
             text = cleanText,
             wavFile = wavFile,
             persona = persona,
             speechRate = speechRate,
             styleDirection = styleDirection,
-            localeTag = localeTag,
+            localeTag = effectiveLocale,
         )
         if (geminiResult != null) {
             return geminiResult
         }
 
-        // 2. Fallback: On-device Android TextToSpeech
+        // 2. Fallback: On-device Android TextToSpeech with smart bn-BD -> bn-IN -> en-US voice selection
         return synthesizeWithAndroidTts(
             cleanText = cleanText,
             wavFile = wavFile,
-            localeTag = localeTag,
+            localeTag = effectiveLocale,
             speechRate = speechRate,
             speechPitch = speechPitch,
             fallbackDurationMs = fallbackDurationMs,
@@ -170,64 +186,83 @@ class VoiceoverSynthesizer(private val context: Context) {
         styleDirection: String?,
         localeTag: String,
     ): SynthesizedAudioResult? = withContext(Dispatchers.IO) {
-        try {
-            val config = generationConfig {
-                responseModalities = listOf(ResponseModality.AUDIO)
-                speechConfig = SpeechConfig(voice = Voice(persona.geminiVoiceName))
-            }
-            val model = Firebase.ai.generativeModel(
-                modelName = GEMINI_TTS_MODEL,
-                generationConfig = config,
-            )
-
-            val paceDesc = when {
-                speechRate <= 0.88f -> "slow, deliberate pace"
-                speechRate >= 1.15f -> "brisk, energetic pace"
-                else -> "natural balanced pace"
-            }
-            val direction = styleDirection?.takeIf { it.isNotBlank() } ?: persona.stylePromptHint
-            val langHint = if (localeTag.startsWith("bn", ignoreCase = true)) {
-                " in natural Bengali"
-            } else if (localeTag.startsWith("hi", ignoreCase = true)) {
-                " in natural Hindi"
-            } else {
-                ""
-            }
-            val ttsPrompt = "Read the following script aloud$langHint with a $direction and $paceDesc. " +
-                "Speak only the script text clearly with no intro or extra commentary:\n\n$text"
-
-            val response = withTimeout(GEMINI_TTS_TIMEOUT_MS) {
-                model.generateContent(ttsPrompt)
-            }
-
-            val audioPart = response.candidates.firstOrNull()
-                ?.content?.parts?.filterIsInstance<InlineDataPart>()
-                ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
-                ?: return@withContext null
-
-            val rawBytes = audioPart.inlineData
-            if (rawBytes.size < 256) return@withContext null
-
-            saveAudioPartToWav(rawBytes, audioPart.mimeType, wavFile)
-            val durationMs = readWavDurationMs(wavFile)
-            if (durationMs > 300L) {
-                SynthesizedAudioResult(
-                    wavFile = wavFile,
-                    durationMs = durationMs + 400L,
-                    usedTtsFile = true,
-                    usedGeminiVoice = true,
-                )
-            } else {
-                wavFile.delete()
-                null
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Gemini TTS failed for ${persona.geminiVoiceName}; falling back to Android TTS", e)
-            wavFile.delete()
-            null
+        val paceDesc = when {
+            speechRate <= 0.88f -> "slow, deliberate pace"
+            speechRate >= 1.15f -> "brisk, energetic pace"
+            else -> "natural balanced pace"
         }
+        val direction = styleDirection?.takeIf { it.isNotBlank() } ?: persona.stylePromptHint
+        val hasBengali = text.any { it in '\u0980'..'\u09FF' }
+        val hasLatin = text.any { it in 'a'..'z' || it in 'A'..'Z' }
+        val isBn = hasBengali || localeTag.startsWith("bn", ignoreCase = true)
+        val isHi = !isBn && (text.any { it in '\u0900'..'\u097F' } || localeTag.startsWith("hi", ignoreCase = true))
+
+        val bcp47 = when {
+            isBn -> "bn-BD"
+            isHi -> "hi-IN"
+            else -> "en-US"
+        }
+        val langHint = when {
+            isBn && hasLatin -> " in natural, human-sounding Bangladeshi Bengali with clear English pronunciation for English words"
+            isBn -> " in natural, authentic Bangladeshi Bengali"
+            isHi -> " in natural, authentic Hindi"
+            else -> " in natural, crisp American English"
+        }
+        val ttsPrompt = "Read the following documentary narration script aloud$langHint with a $direction and $paceDesc. " +
+            "Sound genuinely human, warm, and broadcast-ready. Speak only the script text with no intro or extra commentary:\n\n$text"
+
+        // Attempt 1: Pass explicit BCP-47 languageCode; Attempt 2: Voice-only config if explicit code is rejected
+        for (attemptLangCode in listOf(bcp47, null)) {
+            try {
+                val speechCfg = if (attemptLangCode != null) {
+                    SpeechConfig(voice = Voice(persona.geminiVoiceName), languageCode = attemptLangCode)
+                } else {
+                    SpeechConfig(voice = Voice(persona.geminiVoiceName))
+                }
+                val config = generationConfig {
+                    responseModalities = listOf(ResponseModality.AUDIO)
+                    speechConfig = speechCfg
+                }
+                val model = Firebase.ai.generativeModel(
+                    modelName = GEMINI_TTS_MODEL,
+                    generationConfig = config,
+                )
+
+                val response = withTimeout(GEMINI_TTS_TIMEOUT_MS) {
+                    model.generateContent(ttsPrompt)
+                }
+
+                val audioPart = response.candidates.firstOrNull()
+                    ?.content?.parts?.filterIsInstance<InlineDataPart>()
+                    ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
+
+                if (audioPart != null && audioPart.inlineData.size >= 256) {
+                    saveAudioPartToWav(audioPart.inlineData, audioPart.mimeType, wavFile)
+                    val durationMs = readWavDurationMs(wavFile)
+                    if (durationMs > 300L) {
+                        return@withContext SynthesizedAudioResult(
+                            wavFile = wavFile,
+                            durationMs = durationMs + 350L,
+                            usedTtsFile = true,
+                            usedGeminiVoice = true,
+                        )
+                    } else {
+                        wavFile.delete()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Gemini TTS attempt (lang=$attemptLangCode) failed for ${persona.geminiVoiceName}", e)
+                wavFile.delete()
+                val msg = e.message.orEmpty().lowercase()
+                // Do not retry auth / App Check errors
+                if ("app check" in msg || "403" in msg || "401" in msg) {
+                    return@withContext null
+                }
+            }
+        }
+        null
     }
 
     private fun saveAudioPartToWav(bytes: ByteArray, mimeType: String, outFile: File) {
@@ -363,13 +398,18 @@ class VoiceoverSynthesizer(private val context: Context) {
         val isBn = localeTag.startsWith("bn", ignoreCase = true)
         val isHi = localeTag.startsWith("hi", ignoreCase = true)
         val sampleText = when {
-            isBn -> "হ্যালো! আমি ${persona.displayName}, আপনার ভিডিওর জন্য আমার কণ্ঠস্বর ব্যবহার করতে পারেন।"
-            isHi -> "नमस्ते! मैं ${persona.displayName} हूँ, आपके वीडियो के लिए तैयार हूँ।"
-            else -> "Hello! I am ${persona.displayName}, ready to narrate your next video story."
+            isBn -> "নমস্কার ও হ্যালো! আমি ${persona.displayName}, আপনার ডকুমেন্টারি ভিডিওর জন্য আমার আসল বাংলা ও ইংরেজি কণ্ঠস্বর ব্যবহার করতে পারেন।"
+            isHi -> "नमस्ते! मैं ${persona.displayName} हूँ, आपकी डॉक्यूमेंट्री वीडियो के लिए तैयार हूँ।"
+            else -> "Hello! I am ${persona.displayName}, ready to narrate your next documentary video with real studio quality."
+        }
+        val effectiveTag = when {
+            isBn -> "bn-BD"
+            isHi -> "hi-IN"
+            else -> "en-US"
         }
 
         val cacheDir = File(context.cacheDir, "voice_previews").apply { mkdirs() }
-        val previewFile = File(cacheDir, "preview_${persona.name.lowercase()}_${if (isBn) "bn" else if (isHi) "hi" else "en"}.wav")
+        val previewFile = File(cacheDir, "preview_v2_${persona.name.lowercase()}_${if (isBn) "bn" else if (isHi) "hi" else "en"}.wav")
 
         // Reuse cached preview if already synthesized with no custom style override
         if (styleDirection.isNullOrBlank() && previewFile.exists() && previewFile.length() > 1024L) {
@@ -389,14 +429,14 @@ class VoiceoverSynthesizer(private val context: Context) {
             persona = persona,
             speechRate = speechRate,
             styleDirection = styleDirection,
-            localeTag = localeTag,
+            localeTag = effectiveTag,
         )
         if (geminiResult?.wavFile != null) {
             playAudioFile(geminiResult.wavFile)
             return true
         }
 
-        speakLive(sampleText, localeTag, speechRate, speechPitch, persona)
+        speakLive(sampleText, effectiveTag, speechRate, speechPitch, persona)
         return false
     }
 
@@ -464,6 +504,19 @@ class VoiceoverSynthesizer(private val context: Context) {
     }
 
     companion object {
+        fun resolveEffectiveLocaleTag(text: String, preferredLocale: String): String {
+            val hasBengali = text.any { it in '\u0980'..'\u09FF' }
+            if (hasBengali) return "bn-BD"
+            val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
+            if (hasDevanagari) return "hi-IN"
+            return when {
+                preferredLocale.startsWith("bn", ignoreCase = true) -> "bn-BD"
+                preferredLocale.startsWith("hi", ignoreCase = true) -> "hi-IN"
+                preferredLocale.equals("auto", ignoreCase = true) -> "en-US"
+                else -> preferredLocale.ifBlank { "en-US" }
+            }
+        }
+
         data class WavFormat(
             val sampleRate: Int,
             val channels: Int,

@@ -88,14 +88,14 @@ fun VoiceStudioSection(
     voiceFeedbackMessage: String?,
     onSelectLanguage: (VoiceLanguageOption) -> Unit,
     onSelectPersona: (VoicePersona) -> Unit,
-    onPreviewPersona: (VoicePersona) -> Unit,
+    onPreviewPersona: (VoicePersona, String) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
     onSpeechPitchChange: (Float) -> Unit,
     onSelectCustomVoiceMode: (CustomVoiceMode) -> Unit,
     onImportCustomVoiceUri: (android.net.Uri, CustomVoiceMode) -> Unit,
     onRecordedCustomVoiceFile: (File, CustomVoiceMode) -> Unit,
     onSelectCustomVoice: (CustomVoiceProfile?) -> Unit,
-    onPreviewCustomVoice: (CustomVoiceProfile) -> Unit,
+    onPreviewCustomVoice: (CustomVoiceProfile, String) -> Unit,
     onDeleteCustomVoice: (CustomVoiceProfile) -> Unit,
     onDismissVoiceFeedback: () -> Unit,
     modifier: Modifier = Modifier,
@@ -104,6 +104,11 @@ fun VoiceStudioSection(
     val recorder = remember(context) { AudioRecorderHelper(context) }
     var isRecording by remember { mutableStateOf(false) }
     var recordSeconds by remember { mutableIntStateOf(0) }
+    var previewLocaleTag by remember(voiceLanguage) {
+        mutableStateOf(
+            if (voiceLanguage == VoiceLanguageOption.BENGALI_BD) "bn-BD" else "en-US"
+        )
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -191,7 +196,7 @@ fun VoiceStudioSection(
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text(
-                        text = "${VoicePersona.entries.size} AI Voices",
+                        text = "${VoicePersona.entries.size} BN+EN Voices",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -216,13 +221,50 @@ fun VoiceStudioSection(
                 }
             }
 
-            // 12 Studio AI Voices horizontal selector
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Studio AI Voices (Tap to select • ▶ to preview)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // 12 Studio AI Voices horizontal selector with EN / বাংলা live preview toggle
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Studio AI Voices (Tap ▶ to test)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("en-US" to "EN", "bn-BD" to "বাংলা").forEach { (tag, label) ->
+                            val active = previewLocaleTag == tag
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { previewLocaleTag = tag }
+                                    .testTag("preview_lang_${tag.replace('-', '_')}"),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -303,7 +345,7 @@ fun VoiceStudioSection(
                                 }
 
                                 IconButton(
-                                    onClick = { onPreviewPersona(persona) },
+                                    onClick = { onPreviewPersona(persona, previewLocaleTag) },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("preview_voice_${persona.name}"),
@@ -663,7 +705,7 @@ fun VoiceStudioSection(
                                     }
 
                                     IconButton(
-                                        onClick = { onPreviewCustomVoice(profile) },
+                                        onClick = { onPreviewCustomVoice(profile, previewLocaleTag) },
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
                                             .testTag("preview_custom_voice_${profile.id}"),

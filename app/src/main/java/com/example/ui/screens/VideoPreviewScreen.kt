@@ -389,7 +389,9 @@ fun VideoPreviewScreen(
                                             globalProgress = globalProgress,
                                             sceneNumber = computedSceneIdx,
                                             totalScenes = scenes.size,
-                                            isRealClipsFocus = currentProject.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS,
+                                            isRealClipsFocus = currentProject.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS ||
+                                                !activeScene.clipLocalPath.isNullOrBlank() ||
+                                                !activeScene.userPickedUri.isNullOrBlank(),
                                         )
                                     }
                                 }

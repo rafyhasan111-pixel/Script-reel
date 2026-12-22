@@ -3,8 +3,8 @@ package com.example.data.model
 import java.util.UUID
 
 enum class CreationMode(val label: String) {
-    SCRIPT_TO_MOTION("Script → Motion"),
-    PROMPT_TO_VOICE_CLIPS("Prompt → Voice & Clips"),
+    SCRIPT_TO_MOTION("Script → Doc"),
+    PROMPT_TO_VOICE_CLIPS("Prompt → Doc"),
 }
 
 enum class VideoDurationTarget(

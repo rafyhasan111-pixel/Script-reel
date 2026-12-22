@@ -300,21 +300,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _speechPitch.value = persona.defaultPitch
     }
 
-    fun previewVoice(persona: VoicePersona) {
+    fun previewVoice(persona: VoicePersona, previewLocaleOverride: String? = null) {
         viewModelScope.launch {
             _previewingVoiceId.value = persona.name
             try {
-                val localeTag = if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
+                val localeTag = previewLocaleOverride ?: if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
                     "en-US"
                 } else {
                     _voiceLanguage.value.localeTag
                 }
-                voiceoverSynthesizer.previewPersonaVoice(
+                val usedAiVoice = voiceoverSynthesizer.previewPersonaVoice(
                     persona = persona,
                     localeTag = localeTag,
                     speechRate = persona.defaultRate,
                     speechPitch = persona.defaultPitch,
                 )
+                val langLabel = if (localeTag.startsWith("bn", ignoreCase = true)) "বাংলা" else "English"
+                _voiceFeedbackMessage.value = if (usedAiVoice) {
+                    "${persona.displayName} • Real AI Studio Voice ($langLabel)"
+                } else {
+                    "${persona.displayName} • Using device TTS fallback ($langLabel)"
+                }
             } finally {
                 _previewingVoiceId.value = null
             }
@@ -454,14 +460,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun previewCustomVoice(profile: CustomVoiceProfile) {
+    fun previewCustomVoice(profile: CustomVoiceProfile, previewLocaleOverride: String? = null) {
         viewModelScope.launch {
             _previewingVoiceId.value = profile.id
             try {
                 if (profile.mode == CustomVoiceMode.DIRECT_NARRATION) {
                     voiceoverSynthesizer.playAudioFile(File(profile.audioPath))
                 } else {
-                    val localeTag = if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
+                    val localeTag = previewLocaleOverride ?: if (_voiceLanguage.value == VoiceLanguageOption.AUTO) {
                         "en-US"
                     } else {
                         _voiceLanguage.value.localeTag
@@ -849,34 +855,43 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _generationState.value = GenerationState.Processing(
                     stepIndex = 2,
                     totalSteps = 4,
-                    label = "Matching & verifying video clips for every scene…",
+                    label = "Cutting documentary & matching unique real clips…",
                     progress = 0.45f,
                 )
 
-                val enrichedWithClips = coroutineScope {
-                    plan.scenes.mapIndexed { idx, scene ->
-                        async {
-                            val pickedUri = userClips.getOrNull(idx)?.toString()
-                            if (pickedUri != null) {
-                                return@async scene.copy(userPickedUri = pickedUri)
-                            }
+                val usedClipUrls = mutableSetOf<String>()
+                val enrichedWithClips = mutableListOf<SceneItem>()
+                for ((idx, scene) in plan.scenes.withIndex()) {
+                    val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 2,
+                        totalSteps = 4,
+                        label = "Matching documentary clip ${idx + 1} of ${plan.scenes.size}…",
+                        progress = pct,
+                    )
+                    val pickedUri = userClips.getOrNull(idx)?.toString()
+                    if (pickedUri != null) {
+                        enrichedWithClips.add(scene.copy(userPickedUri = pickedUri))
+                        continue
+                    }
 
-                            if (preferAiArt) {
-                                val bmp = runCatching {
-                                    storyboardGenerator.generateSceneArtwork(scene.aiImagePrompt, chosenRatio)
-                                }.getOrNull()
-                                if (bmp != null) {
-                                    val saved = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, bmp)
-                                    return@async scene.copy(
-                                        clipLocalPath = saved.absolutePath,
-                                        clipIsVideo = false,
-                                    )
-                                }
-                            }
-
-                            fetchVerifiedClip(projectId, scene, excludeUrls = null)
+                    if (preferAiArt) {
+                        val bmp = runCatching {
+                            storyboardGenerator.generateSceneArtwork(scene.aiImagePrompt, chosenRatio)
+                        }.getOrNull()
+                        if (bmp != null) {
+                            val saved = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, bmp)
+                            enrichedWithClips.add(
+                                scene.copy(
+                                    clipLocalPath = saved.absolutePath,
+                                    clipIsVideo = false,
+                                )
+                            )
+                            continue
                         }
-                    }.awaitAll()
+                    }
+
+                    enrichedWithClips.add(fetchVerifiedClip(projectId, scene, excludeUrls = usedClipUrls))
                 }
 
                 val finalScenes = if (useDirectNarration && customVoice != null) {
@@ -887,7 +902,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "Syncing scenes to your recorded narration…",
+                        label = "Syncing documentary cuts to your recorded voice…",
                         progress = 0.80f,
                     )
                     distributeDurationAcrossScenes(enrichedWithClips, customDurationMs)
@@ -895,7 +910,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "Synthesizing ${activePersona.displayName} AI voiceover…",
+                        label = "Synthesizing ${activePersona.displayName} Bangla/English voiceover…",
                         progress = 0.78f,
                     )
                     mutableListOf<SceneItem>().apply {

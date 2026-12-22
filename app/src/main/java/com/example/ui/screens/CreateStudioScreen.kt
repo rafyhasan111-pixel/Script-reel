@@ -211,18 +211,18 @@ fun CreateStudioScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                                    "Prompt → Voice & Real Clips"
+                                    "Prompt → Real Documentary"
                                 } else {
-                                    "Script → Motion Video"
+                                    "Script → Multi-Clip Doc"
                                 },
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                             )
                             Text(
                                 text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                                    "Give any prompt: AI creates the voiceover first, then brings real video clips matching every line."
+                                    "Give any topic: AI writes the script, voices it in real Bangla/English, and stitches matching clips."
                                 } else {
-                                    "Paste any script for animated motion graphics, matched clips & voiceover."
+                                    "Paste any text: auto-cuts into fast documentary clips with real footage & Bangla/English voice."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFD2DBE8),
