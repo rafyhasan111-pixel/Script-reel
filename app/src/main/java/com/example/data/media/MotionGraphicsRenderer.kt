@@ -41,13 +41,44 @@ object MotionGraphicsRenderer {
         headerTitle: String = "",
         headerSubtitle: String = "",
         showCaptions: Boolean = true,
+        lyricsMode: Boolean = false,
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
         val p = sceneProgress.coerceIn(0f, 1f)
-        if (visualStyle.isDarkFramed) {
+        if (lyricsMode) {
+            drawAiStoryLyricsScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                visualStyle = visualStyle,
+                frames = frames,
+                p = p,
+                globalProgress = globalProgress,
+                sceneNumber = sceneNumber,
+                totalScenes = totalScenes,
+                showLyrics = showCaptions,
+            )
+            return
+        }
+        if (visualStyle == VisualStyle.TIKTOK_DARK_EDIT && !StudioAnimationEngine.isProMotionTemplate(scene.motionTemplate)) {
+            drawTikTokDarkEditScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                visualStyle = visualStyle,
+                frames = frames,
+                p = p,
+                sceneNumber = sceneNumber,
+                showCaptions = showCaptions,
+            )
+            return
+        }
+        if (visualStyle.isDarkFramed && !StudioAnimationEngine.isProMotionTemplate(scene.motionTemplate)) {
             drawDarkFramedViralScene(
                 canvas = canvas,
                 w = w,
@@ -137,6 +168,49 @@ object MotionGraphicsRenderer {
 
             MotionTemplate.CINEMATIC_CAPTION, MotionTemplate.DARK_VIRAL_FRAME ->
                 drawCinemaFrameTemplate(canvas, w, h, scene, accentColor, secondaryColor, p)
+
+            MotionTemplate.ANIMATED_INFOGRAPHIC,
+            MotionTemplate.TIMELINE_REVEAL,
+            MotionTemplate.CHARACTER_SILHOUETTE,
+            MotionTemplate.MIND_MAP_NODES,
+            MotionTemplate.SPLIT_COMPARISON ->
+                StudioAnimationEngine.drawTemplate(
+                    canvas = canvas,
+                    w = w,
+                    h = h,
+                    scene = scene,
+                    accent = accentColor,
+                    secondary = secondaryColor,
+                    p = p,
+                    sceneNumber = sceneNumber,
+                    totalScenes = totalScenes,
+                    drawSubtitle = { subtitle ->
+                        if (showCaptions && subtitle.isNotBlank()) {
+                            drawSubtitleDock(canvas, w, h, subtitle, accentColor, p)
+                        }
+                    },
+                )
+
+            MotionTemplate.CUBE_CAROUSEL_3D,
+            MotionTemplate.HOLO_SPHERE_3D,
+            MotionTemplate.FLOATING_CARDS_3D,
+            MotionTemplate.TUNNEL_PORTAL_3D ->
+                Studio3DEngine.drawTemplate(
+                    canvas = canvas,
+                    w = w,
+                    h = h,
+                    scene = scene,
+                    accent = accentColor,
+                    secondary = secondaryColor,
+                    p = p,
+                    sceneNumber = sceneNumber,
+                    totalScenes = totalScenes,
+                    drawSubtitle = { subtitle ->
+                        if (showCaptions && subtitle.isNotBlank()) {
+                            drawSubtitleDock(canvas, w, h, subtitle, accentColor, p)
+                        }
+                    },
+                )
         }
 
         canvas.restore()
@@ -145,6 +219,290 @@ object MotionGraphicsRenderer {
         drawStoryProgressHeader(canvas, w, h, accentColor, sceneNumber, totalScenes, p, globalProgress)
         if (isRealClipsFocus) {
             drawDocumentaryCutBadge(canvas, w, h, accentColor, sceneNumber, totalScenes)
+        }
+    }
+
+    /**
+     * Viral TikTok / Reels Dark Psychology Edit layout:
+     * - Pure #000000 top & bottom matte bars with ZERO HUD clutter or boxes
+     * - Centered moody widescreen artwork window feathered seamlessly into black
+     * - Snappy dip-to-black beat cuts & slow zoom / tension pulse
+     * - Clean borderless word-by-word pop-in captions in the lower matte bar with ice-cyan highlight
+     */
+    private fun drawTikTokDarkEditScene(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        visualStyle: VisualStyle,
+        frames: List<Bitmap>,
+        p: Float,
+        sceneNumber: Int,
+        showCaptions: Boolean,
+    ) {
+        val minDim = min(w, h)
+        val isPortrait = h >= w * 1.15f
+        val cyan = visualStyle.primaryHex.toInt()
+        val crimson = visualStyle.secondaryHex.toInt()
+
+        // 1. Pure pitch-black canvas (matte bars)
+        canvas.drawColor(Color.BLACK)
+
+        // 2. Centered widescreen cinema window
+        val winW = if (isPortrait) w else w * 0.86f
+        val winH = if (isPortrait) (w * 0.68f).coerceAtMost(h * 0.44f) else h * 0.64f
+        val winLeft = (w - winW) * 0.5f
+        val winTop = if (isPortrait) h * 0.45f - winH * 0.5f else h * 0.44f - winH * 0.5f
+        val winRect = RectF(winLeft, winTop, winLeft + winW, winTop + winH)
+
+        // 3. Draw artwork or rich procedural dark psychology animation inside the window
+        canvas.save()
+        canvas.clipRect(winRect)
+
+        // Beat camera impact: velocity zoom-punch, decaying micro-shake, subtle Dutch tilt
+        val cam = DarkEditFxEngine.computeBeatCamera(p, scene.beatRole, sceneNumber, minDim)
+        canvas.save()
+        canvas.translate(winRect.centerX() + cam.shakeX, winRect.centerY() + cam.shakeY)
+        canvas.rotate(cam.rotationDeg)
+        canvas.scale(cam.zoom, cam.zoom)
+        canvas.translate(-winRect.centerX(), -winRect.centerY())
+
+        if (frames.isNotEmpty()) {
+            val frameIdx = if (frames.size > 1) {
+                (p * frames.size).toInt().coerceIn(0, frames.lastIndex)
+            } else 0
+            drawKenBurnsInRect(
+                canvas = canvas,
+                rect = winRect,
+                bmp = frames[frameIdx],
+                progress = p,
+                sceneIndex = sceneNumber,
+                energyLevel = 8,
+                cameraMovement = scene.cameraMovement,
+            )
+            // Subtle cool-blue vs crimson mood tint alternating per beat
+            val tintColor = if (sceneNumber % 3 == 1) crimson else Color.rgb(12, 34, 68)
+            canvas.drawRect(winRect, Paint().apply { color = withAlpha(tintColor, 34) })
+            DarkEditFxEngine.drawSubtleEyeGlowOverlay(canvas, winRect, p, crimson, scene.beatRole)
+        } else {
+            // Free procedural animated dark edit scenes (glowing eyes, crimson clock, water eyes, crowd, corridor, mirror)
+            val motif = DarkEditFxEngine.selectMotif(sceneNumber, scene.narrationText, scene.beatRole)
+            DarkEditFxEngine.drawProceduralScene(canvas, winRect, motif, p, cyan, crimson, sceneNumber)
+        }
+
+        // Subtle dark psychology motif overlay when beat is psychological
+        val psychAnim = PsychologyAnimations.resolveForScene(
+            assigned = scene.psychologyAnimation,
+            narrationText = scene.narrationText,
+            headline = scene.motionHeadline,
+        )
+        if (psychAnim != PsychologyAnimationType.NONE && frames.isNotEmpty()) {
+            PsychologyAnimations.draw(
+                canvas = canvas,
+                rect = winRect,
+                type = psychAnim,
+                progress = p,
+                accentColor = if (sceneNumber % 2 == 0) cyan else crimson,
+                overlayMode = true,
+            )
+        }
+
+        // Ambient drifting embers / sparks so every shot breathes with life
+        DarkEditFxEngine.drawAmbientEmbers(
+            canvas = canvas,
+            rect = winRect,
+            p = p,
+            accent = if (sceneNumber % 2 == 0) cyan else crimson,
+            sceneNumber = sceneNumber,
+        )
+        canvas.restore()
+
+        // RGB chromatic glitch accent bars on entry/climax beats
+        DarkEditFxEngine.drawRgbGlitchAccent(canvas, winRect, p, scene.beatRole, cyan, crimson, sceneNumber)
+
+        // Subtle film grain texture for cinema polish
+        drawSubtleFilmGrain(canvas, winRect, p, sceneNumber)
+
+        // 4. Soft feathered fades melting top, bottom, and side edges seamlessly into pure black
+        val topFadeH = winRect.height() * 0.24f
+        canvas.drawRect(
+            winRect.left,
+            winRect.top,
+            winRect.right,
+            winRect.top + topFadeH,
+            Paint().apply {
+                shader = LinearGradient(
+                    0f, winRect.top, 0f, winRect.top + topFadeH,
+                    intArrayOf(Color.BLACK, Color.TRANSPARENT),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+        val bottomFadeH = winRect.height() * 0.28f
+        canvas.drawRect(
+            winRect.left,
+            winRect.bottom - bottomFadeH,
+            winRect.right,
+            winRect.bottom,
+            Paint().apply {
+                shader = LinearGradient(
+                    0f, winRect.bottom - bottomFadeH, 0f, winRect.bottom,
+                    intArrayOf(Color.TRANSPARENT, Color.BLACK),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+        val sideFadeW = winRect.width() * 0.14f
+        canvas.drawRect(
+            winRect.left, winRect.top, winRect.left + sideFadeW, winRect.bottom,
+            Paint().apply {
+                shader = LinearGradient(
+                    winRect.left, 0f, winRect.left + sideFadeW, 0f,
+                    intArrayOf(Color.argb(215, 0, 0, 0), Color.TRANSPARENT),
+                    null, Shader.TileMode.CLAMP,
+                )
+            },
+        )
+        canvas.drawRect(
+            winRect.right - sideFadeW, winRect.top, winRect.right, winRect.bottom,
+            Paint().apply {
+                shader = LinearGradient(
+                    winRect.right - sideFadeW, 0f, winRect.right, 0f,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(215, 0, 0, 0)),
+                    null, Shader.TileMode.CLAMP,
+                )
+            },
+        )
+
+        // 5. Alternating white-cyan orb flash wipe & dip-to-black beat cuts
+        DarkEditFxEngine.drawBeatTransition(canvas, winRect, p, sceneNumber, scene.beatRole, cyan)
+        canvas.restore()
+
+        // 6. Signature borderless word-by-word pop-in captions in the lower black matte bar
+        if (showCaptions) {
+            val captionSource = scene.narrationText.ifBlank { scene.captionSubtitle.ifBlank { scene.motionHeadline } }
+            val captionCenterY = if (isPortrait) {
+                (winRect.bottom + h * 0.085f).coerceAtMost(h * 0.80f)
+            } else {
+                (winRect.bottom + h * 0.095f).coerceAtMost(h * 0.88f)
+            }
+            drawTikTokWordPopCaptions(
+                canvas = canvas,
+                w = w,
+                centerY = captionCenterY,
+                minDim = minDim,
+                text = captionSource,
+                accentColor = cyan,
+                p = p,
+            )
+        }
+    }
+
+    /**
+     * Draws clean borderless centered 2-line captions directly on #000000:
+     * words pop in smoothly one by one as narrated, spoken words stay crisp white,
+     * and the active keyword glows subtly in electric ice-cyan.
+     */
+    private fun drawTikTokWordPopCaptions(
+        canvas: Canvas,
+        w: Float,
+        centerY: Float,
+        minDim: Float,
+        text: String,
+        accentColor: Int,
+        p: Float,
+    ) {
+        val allWords = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (allWords.isEmpty()) return
+
+        // Slice narration into short readable phrase windows (max 8 words per phrase)
+        val phraseSize = 8
+        val totalPhrases = ((allWords.size + phraseSize - 1) / phraseSize).coerceAtLeast(1)
+        val activeGlobalFloat = (p * allWords.size).coerceIn(0f, allWords.size - 0.001f)
+        val activeGlobalIdx = activeGlobalFloat.toInt().coerceIn(0, allWords.lastIndex)
+        val phraseIdx = (activeGlobalIdx / phraseSize).coerceIn(0, totalPhrases - 1)
+        val start = phraseIdx * phraseSize
+        val end = (start + phraseSize).coerceAtMost(allWords.size)
+        val phraseWords = allWords.subList(start, end)
+        val activeLocalIdx = (activeGlobalIdx - start).coerceIn(0, phraseWords.lastIndex)
+        val activeLocalFrac = (activeGlobalFloat - activeGlobalIdx).coerceIn(0f, 1f)
+
+        val baseTextSize = minDim * 0.056f
+        val maxLineWidth = w * 0.86f
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = baseTextSize
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        }
+        val spaceW = paint.measureText(" ")
+
+        // Wrap phrase words into clean balanced lines (max 2 lines)
+        val lines = mutableListOf<List<Pair<Int, String>>>()
+        var current = mutableListOf<Pair<Int, String>>()
+        var currentW = 0f
+        phraseWords.forEachIndexed { localIdx, word ->
+            val wordW = paint.measureText(word)
+            val needed = if (current.isEmpty()) wordW else spaceW + wordW
+            if (current.isNotEmpty() && currentW + needed > maxLineWidth && lines.isEmpty()) {
+                lines.add(current)
+                current = mutableListOf(localIdx to word)
+                currentW = wordW
+            } else {
+                current.add(localIdx to word)
+                currentW += needed
+            }
+        }
+        if (current.isNotEmpty()) lines.add(current)
+
+        val lineHeight = baseTextSize * 1.38f
+        val totalH = lines.size * lineHeight
+        var baselineY = centerY - totalH * 0.5f + baseTextSize * 0.92f
+
+        for (line in lines) {
+            val lineW = line.sumOf { paint.measureText(it.second).toDouble() }.toFloat() +
+                spaceW * (line.size - 1).coerceAtLeast(0)
+            var cursorX = (w - lineW) * 0.5f
+
+            for ((localIdx, word) in line) {
+                val wordW = paint.measureText(word)
+                when {
+                    localIdx < activeLocalIdx -> {
+                        // Already spoken: crisp pure white
+                        paint.color = Color.WHITE
+                        paint.textSize = baseTextSize
+                        paint.clearShadowLayer()
+                        canvas.drawText(word, cursorX, baselineY, paint)
+                    }
+                    localIdx == activeLocalIdx -> {
+                        // Active word: smooth pop-in scale + electric ice-cyan glow
+                        val pop = easeOutCubic((activeLocalFrac / 0.35f).coerceIn(0f, 1f))
+                        val scale = 0.80f + 0.22f * pop
+                        val alpha = (95 + (160 * pop).toInt()).coerceIn(0, 255)
+                        paint.color = withAlpha(accentColor, alpha)
+                        paint.textSize = baseTextSize
+                        paint.setShadowLayer(
+                            minDim * 0.016f * pop,
+                            0f,
+                            0f,
+                            withAlpha(accentColor, (150 * pop).toInt()),
+                        )
+                        val cx = cursorX + wordW * 0.5f
+                        val cy = baselineY - baseTextSize * 0.32f
+                        canvas.save()
+                        canvas.translate(cx, cy)
+                        canvas.scale(scale, scale)
+                        canvas.drawText(word, -wordW * 0.5f, baseTextSize * 0.32f, paint)
+                        canvas.restore()
+                        paint.clearShadowLayer()
+                    }
+                    else -> {
+                        // Not spoken yet: keep hidden (matches crisp word-by-word reveal)
+                    }
+                }
+                cursorX += wordW + spaceW
+            }
+            baselineY += lineHeight
         }
     }
 
@@ -1210,6 +1568,168 @@ object MotionGraphicsRenderer {
             }
         }
         return builder
+    }
+
+    /**
+     * Full-bleed AI Story visual with smooth Ken Burns camera motion and
+     * prominent word-by-word karaoke lyrics synced to spoken narration.
+     */
+    private fun drawAiStoryLyricsScene(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        visualStyle: VisualStyle,
+        frames: List<Bitmap>,
+        p: Float,
+        globalProgress: Float,
+        sceneNumber: Int,
+        totalScenes: Int,
+        showLyrics: Boolean,
+    ) {
+        val minDim = min(w, h)
+        val accent = if (scene.accentHex != 0L) scene.accentHex.toInt() else visualStyle.primaryHex.toInt()
+        val secondary = visualStyle.secondaryHex.toInt()
+        val bg = visualStyle.bgHex.toInt()
+
+        canvas.drawColor(bg)
+        canvas.save()
+        applyEntryTransition(canvas, w, h, p, scene.transitionType)
+
+        if (frames.isNotEmpty()) {
+            val frameIdx = (p * frames.size).toInt().coerceIn(0, frames.lastIndex)
+            drawKenBurnsBitmap(
+                canvas = canvas,
+                w = w,
+                h = h,
+                bmp = frames[frameIdx],
+                progress = p,
+                sceneIndex = sceneNumber,
+                cameraMovement = scene.cameraMovement,
+            )
+        } else {
+            drawAtmosphericGradient(canvas, w, h, accent, secondary, bg, p)
+            drawKineticBackdrop(canvas, w, h, accent, secondary, p)
+        }
+
+        // Clean bottom gradient scrim so karaoke lyrics pop without covering the upper artwork
+        val scrim = LinearGradient(
+            0f,
+            0f,
+            0f,
+            h,
+            intArrayOf(
+                Color.argb(120, 0, 0, 0),
+                Color.TRANSPARENT,
+                Color.argb(115, 4, 8, 16),
+                Color.argb(232, 4, 8, 16),
+            ),
+            floatArrayOf(0f, 0.28f, 0.62f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, Paint().apply { shader = scrim })
+        canvas.restore()
+
+        // Top story progress bar & crisp scene badge
+        drawStoryProgressHeader(canvas, w, h, accent, sceneNumber, totalScenes, p, globalProgress)
+        drawDocumentaryCutBadge(canvas, w, h, accent, sceneNumber, totalScenes)
+
+        // Subtle scene title at top-right/below bar
+        val headline = scene.motionHeadline.trim()
+        if (headline.isNotBlank()) {
+            val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(240, 255, 255, 255)
+                textSize = minDim * 0.044f
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                setShadowLayer(minDim * 0.015f, 0f, minDim * 0.004f, Color.argb(210, 0, 0, 0))
+            }
+            val maxTitleW = (w * 0.84f).toInt().coerceAtLeast(80)
+            val titleLayout = StaticLayout.Builder.obtain(headline, 0, headline.length, titlePaint, maxTitleW)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(2)
+                .build()
+            canvas.save()
+            canvas.translate((w - maxTitleW) / 2f, h * 0.11f)
+            titleLayout.draw(canvas)
+            canvas.restore()
+        }
+
+        // Karaoke live lyrics dock (always uses full spoken narrationText when available)
+        if (showLyrics) {
+            val lyricSource = scene.narrationText.trim().ifBlank { scene.captionSubtitle.trim() }
+            if (lyricSource.isNotBlank()) {
+                val words = lyricSource.split(Regex("\\s+")).filter { it.isNotBlank() }
+                val activeWordIdx = if (words.size > 1) {
+                    (p * words.size * 0.96f).toInt().coerceIn(0, words.lastIndex)
+                } else 0
+                val windowSize = 12
+                val startIdx = if (words.size > windowSize) {
+                    (activeWordIdx - windowSize / 2).coerceIn(0, words.size - windowSize)
+                } else 0
+                val endIdx = (startIdx + windowSize).coerceAtMost(words.size)
+                val slice = words.subList(startIdx, endIdx)
+                val localActive = (activeWordIdx - startIdx).coerceIn(0, slice.lastIndex)
+                val spannable = buildHighlightedSpannable(slice, localActive, accent, 255)
+
+                val padX = w * 0.065f
+                val maxTextW = (w - padX * 2f - minDim * 0.08f).toInt().coerceAtLeast(80)
+                val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = minDim * 0.048f
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    setShadowLayer(minDim * 0.014f, 0f, minDim * 0.004f, Color.argb(225, 0, 0, 0))
+                }
+                val layout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, lyricPaint, maxTextW)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.18f)
+                    .setMaxLines(3)
+                    .build()
+
+                val dockH = layout.height + minDim * 0.068f
+                val dockBottom = h * 0.91f
+                val dockTop = (dockBottom - dockH).coerceAtLeast(h * 0.58f)
+                val dockRect = RectF(padX, dockTop, w - padX, dockTop + dockH)
+
+                canvas.drawRoundRect(
+                    dockRect,
+                    minDim * 0.036f,
+                    minDim * 0.036f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(205, 8, 12, 22) },
+                )
+                canvas.drawRoundRect(
+                    dockRect,
+                    minDim * 0.036f,
+                    minDim * 0.036f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = maxOf(1.6f, minDim * 0.0038f)
+                        color = withAlpha(accent, 195)
+                    },
+                )
+
+                // Subtle lyrics progress sweep along bottom edge of dock
+                val barPad = minDim * 0.036f
+                val barW = (dockRect.width() - barPad * 2f) * p
+                val barY = dockRect.bottom - minDim * 0.016f
+                canvas.drawRoundRect(
+                    RectF(dockRect.left + barPad, barY, dockRect.right - barPad, barY + minDim * 0.006f),
+                    minDim * 0.003f,
+                    minDim * 0.003f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(65, 255, 255, 255) },
+                )
+                canvas.drawRoundRect(
+                    RectF(dockRect.left + barPad, barY, dockRect.left + barPad + barW, barY + minDim * 0.006f),
+                    minDim * 0.003f,
+                    minDim * 0.003f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent },
+                )
+
+                canvas.save()
+                canvas.translate(dockRect.left + minDim * 0.04f, dockRect.top + minDim * 0.025f)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+        }
     }
 
     private fun drawDocumentaryCutBadge(

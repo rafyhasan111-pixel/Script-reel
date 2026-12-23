@@ -349,7 +349,7 @@ fun VideoPreviewScreen(
                         )
                         val voiceLabel = if (isDirectNarration) "Custom Voice" else currentProject.voicePersona.displayName
                         Text(
-                            text = "${currentProject.aspectRatio.tag} • $voiceLabel • ${scenes.size} scenes",
+                            text = "${currentProject.videoCategory.shortTag} • ${currentProject.aspectRatio.tag} • $voiceLabel • ${scenes.size} scenes",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -432,6 +432,7 @@ fun VideoPreviewScreen(
                                             headerTitle = currentProject.title,
                                             headerSubtitle = currentProject.headerSubtitle,
                                             showCaptions = currentProject.showCaptions,
+                                            lyricsMode = currentProject.creationMode == com.example.data.model.CreationMode.SCRIPT_TO_AI_STORY,
                                         )
                                     }
                                 }
@@ -842,7 +843,7 @@ private fun SceneTimelineCard(
                         shape = RoundedCornerShape(6.dp),
                     ) {
                         Text(
-                            text = scene.recommendedVisualType.label,
+                            text = scene.motionTemplate.label,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

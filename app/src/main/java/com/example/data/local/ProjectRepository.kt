@@ -12,6 +12,7 @@ import com.example.data.model.SceneItem
 import com.example.data.model.SceneVisualType
 import com.example.data.model.TransitionType
 import com.example.data.model.CustomVoiceMode
+import com.example.data.model.VideoCategory
 import com.example.data.model.VideoProject
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
@@ -52,6 +53,7 @@ class ProjectRepository(private val dao: ScriptReelDao) {
             isPower48Theme = project.isPower48Theme,
             qcSummary = project.qcSummary,
             voiceVolume = project.voiceVolume,
+            videoCategoryName = project.videoCategory.name,
             exportedMp4Path = project.exportedMp4Path,
             createdAtMs = project.createdAtMs,
         )
@@ -107,6 +109,8 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
         script = project.script,
         creationMode = runCatching { CreationMode.valueOf(project.creationModeName) }
             .getOrDefault(CreationMode.SCRIPT_TO_MOTION),
+        videoCategory = runCatching { VideoCategory.valueOf(project.videoCategoryName) }
+            .getOrDefault(VideoCategory.DOCUMENTARY),
         aspectRatio = runCatching { AspectRatioOption.valueOf(project.aspectRatioName) }
             .getOrDefault(AspectRatioOption.PORTRAIT_9_16),
         visualStyle = runCatching { VisualStyle.valueOf(project.visualStyleName) }

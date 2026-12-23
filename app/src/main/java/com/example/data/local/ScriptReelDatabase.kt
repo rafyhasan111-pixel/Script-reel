@@ -41,6 +41,7 @@ data class ProjectEntity(
     val isPower48Theme: Boolean = false,
     val qcSummary: String = "",
     val voiceVolume: Float = 1.0f,
+    val videoCategoryName: String = "DOCUMENTARY",
     val exportedMp4Path: String?,
     val createdAtMs: Long,
 )
@@ -136,7 +137,7 @@ interface ScriptReelDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -247,6 +248,14 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE projects ADD COLUMN videoCategoryName TEXT NOT NULL DEFAULT 'DOCUMENTARY'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -262,6 +271,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
+                        MIGRATION_8_9,
                     )
                     .build()
                     .also { INSTANCE = it }

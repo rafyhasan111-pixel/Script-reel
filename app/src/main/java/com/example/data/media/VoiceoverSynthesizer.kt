@@ -325,6 +325,9 @@ class VoiceoverSynthesizer(private val context: Context) {
                 if ("app check" in msg || "403" in msg || "401" in msg) {
                     return@withContext null
                 }
+                if (idx < attempts.lastIndex) {
+                    kotlinx.coroutines.delay(700L * (idx + 1))
+                }
             }
         }
         null

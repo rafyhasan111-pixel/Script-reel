@@ -5,6 +5,15 @@ import java.util.UUID
 enum class CreationMode(val label: String) {
     SCRIPT_TO_MOTION("Script → Doc"),
     PROMPT_TO_VOICE_CLIPS("Prompt → Doc"),
+    SCRIPT_TO_AI_STORY("AI Story"),
+}
+
+enum class StoryImageEngine(
+    val label: String,
+    val subtitle: String,
+) {
+    CHATGPT_OPENAI("ChatGPT Image", "OpenAI GPT Image 2.6 via OPENAI_API_KEY"),
+    BUILTIN_AI("Built-in AI", "Fast image generation • No API key needed"),
 }
 
 enum class VideoDurationTarget(
@@ -324,6 +333,7 @@ enum class VisualStyle(
 ) {
     DARK_BOX_EDITION("Dark Box", 0xFFD92B2B, 0xFFF0F0F0, 0xFF000000, isDarkFramed = true),
     DARK_VIRAL_FRAME("Viral Frame", 0xFFE5322D, 0xFFFFFFFF, 0xFF000000, isDarkFramed = true),
+    TIKTOK_DARK_EDIT("Dark Edit", 0xFF38BDF8, 0xFFE5322D, 0xFF000000, isDarkFramed = true),
     POWER_48_LAWS("48 Laws Navy", 0xFFD4AF37, 0xFF93B4E8, 0xFF040812, isDarkFramed = true),
     KINETIC_NEON("Kinetic Neon", 0xFFFF6B4A, 0xFF22D3EE, 0xFF0B0E14),
     EDITORIAL_LUXE("Editorial Luxe", 0xFFFBBF24, 0xFFF8FAFC, 0xFF141218),
@@ -363,6 +373,64 @@ enum class PsychologyAnimationType(val label: String) {
     SHATTERED_MIRROR("Broken Mirror"),
 }
 
+enum class VideoCategory(
+    val label: String,
+    val shortTag: String,
+    val subtitle: String,
+    val defaultStyle: VisualStyle,
+    val defaultSource: VisualSourceMode,
+    val defaultShowCaptions: Boolean,
+) {
+    DOCUMENTARY(
+        label = "Documentary",
+        shortTag = "DOC",
+        subtitle = "Cinematic storytelling, camera moves & synced voiceover",
+        defaultStyle = VisualStyle.POWER_48_LAWS,
+        defaultSource = VisualSourceMode.AI_ART,
+        defaultShowCaptions = false,
+    ),
+    ANIMATION(
+        label = "2D Animation",
+        shortTag = "2D",
+        subtitle = "Animated 2D scenes, silhouettes, particles & mind motifs",
+        defaultStyle = VisualStyle.CYBER_WAVE,
+        defaultSource = VisualSourceMode.MOTION_ONLY,
+        defaultShowCaptions = true,
+    ),
+    ANIMATION_3D(
+        label = "3D Animation",
+        shortTag = "3D",
+        subtitle = "Rotating 3D cubes, holo globe, depth cards & hyper tunnel",
+        defaultStyle = VisualStyle.CYBER_WAVE,
+        defaultSource = VisualSourceMode.MOTION_ONLY,
+        defaultShowCaptions = true,
+    ),
+    MOTION_GRAPHICS(
+        label = "Motion Graphics",
+        shortTag = "MGFX",
+        subtitle = "Kinetic stats, timelines, concept maps, VS cards & charts",
+        defaultStyle = VisualStyle.KINETIC_NEON,
+        defaultSource = VisualSourceMode.MOTION_ONLY,
+        defaultShowCaptions = true,
+    ),
+    PSYCHOLOGY_REEL(
+        label = "Psychology Reel",
+        shortTag = "PSYCH",
+        subtitle = "Dark viral box reels with automatic psychological animations",
+        defaultStyle = VisualStyle.DARK_BOX_EDITION,
+        defaultSource = VisualSourceMode.AI_ART,
+        defaultShowCaptions = false,
+    ),
+    DARK_TIKTOK_EDIT(
+        label = "Dark Edit",
+        shortTag = "EDIT",
+        subtitle = "Black letterbox bars, dark anime art, fast cuts & ice-blue word captions",
+        defaultStyle = VisualStyle.TIKTOK_DARK_EDIT,
+        defaultSource = VisualSourceMode.AI_ART,
+        defaultShowCaptions = true,
+    ),
+}
+
 enum class MotionTemplate(val label: String) {
     KINETIC_TYPOGRAPHY("Kinetic Type"),
     LOWER_THIRD_SPLIT("Split Lower-Third"),
@@ -370,6 +438,15 @@ enum class MotionTemplate(val label: String) {
     DATA_PULSE_BARS("Waveform Pulse"),
     CINEMATIC_CAPTION("Cinema Frame"),
     DARK_VIRAL_FRAME("Viral Box"),
+    ANIMATED_INFOGRAPHIC("Animated Stat"),
+    TIMELINE_REVEAL("Timeline Flow"),
+    CHARACTER_SILHOUETTE("2D Animation"),
+    MIND_MAP_NODES("Concept Map"),
+    SPLIT_COMPARISON("VS Compare"),
+    CUBE_CAROUSEL_3D("3D Cube Stage"),
+    HOLO_SPHERE_3D("3D Holo Globe"),
+    FLOATING_CARDS_3D("3D Depth Cards"),
+    TUNNEL_PORTAL_3D("3D Hyper Tunnel"),
 }
 
 enum class TransitionType(val label: String) {
@@ -452,6 +529,7 @@ data class VideoProject(
     val headerSubtitle: String = "",
     val script: String,
     val creationMode: CreationMode = CreationMode.SCRIPT_TO_MOTION,
+    val videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     val aspectRatio: AspectRatioOption,
     val visualStyle: VisualStyle,
     val voiceLanguage: VoiceLanguageOption,
@@ -482,6 +560,7 @@ data class ScriptPreset(
     val preferredPersona: VoicePersona? = null,
     val showCaptions: Boolean = true,
     val enableAmbientMusic: Boolean = false,
+    val videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
 )
 
 data class PromptPreset(
@@ -496,4 +575,5 @@ data class PromptPreset(
     val preferredPersona: VoicePersona? = null,
     val showCaptions: Boolean = true,
     val enableAmbientMusic: Boolean = false,
+    val videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
 )

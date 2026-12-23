@@ -33,13 +33,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -83,6 +90,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AspectRatioOption
 import com.example.data.model.CreationMode
+import com.example.data.model.StoryImageEngine
+import com.example.data.model.VideoCategory
 import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VisualSourceMode
 import com.example.data.model.VisualStyle
@@ -98,6 +107,8 @@ fun CreateStudioScreen(
     modifier: Modifier = Modifier,
 ) {
     val creationMode by viewModel.creationMode.collectAsStateWithLifecycle()
+    val videoCategory by viewModel.videoCategory.collectAsStateWithLifecycle()
+    val storyImageEngine by viewModel.storyImageEngine.collectAsStateWithLifecycle()
     val promptText by viewModel.promptText.collectAsStateWithLifecycle()
     val targetDurationSeconds by viewModel.targetDurationSeconds.collectAsStateWithLifecycle()
     val voiceToneStyle by viewModel.voiceToneStyle.collectAsStateWithLifecycle()
@@ -215,19 +226,26 @@ fun CreateStudioScreen(
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                                    "Text → Viral Dark Reel"
+                                text = if (creationMode == CreationMode.SCRIPT_TO_AI_STORY) {
+                                    "Script → AI Story + Lyrics"
                                 } else {
-                                    "Script → Viral Frame Doc"
+                                    when (videoCategory) {
+                                        VideoCategory.DOCUMENTARY -> "Documentary Studio"
+                                        VideoCategory.ANIMATION -> "2D Animation Studio"
+                                        VideoCategory.ANIMATION_3D -> "3D Animation Studio"
+                                        VideoCategory.MOTION_GRAPHICS -> "Motion Graphics Studio"
+                                        VideoCategory.PSYCHOLOGY_REEL -> "Psychology Reel Studio"
+                                        VideoCategory.DARK_TIKTOK_EDIT -> "Dark Edit Studio"
+                                    }
                                 },
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White,
                             )
                             Text(
-                                text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                                    "Just enter a topic or text: AI builds the dark-framed art/clips, deep Bangla or English voice, and ambient music."
+                                text = if (creationMode == CreationMode.SCRIPT_TO_AI_STORY) {
+                                    "Split script → Generate all images (ChatGPT / Built-in AI) → Voice → Live synced lyrics video."
                                 } else {
-                                    "Paste any text: auto-cuts into crisp Dark Box, Viral Frame, or multi-clip documentary reels with voiceover."
+                                    videoCategory.subtitle
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFD2DBE8),
@@ -252,7 +270,7 @@ fun CreateStudioScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         ModeTogglePill(
-                            label = CreationMode.PROMPT_TO_VOICE_CLIPS.label,
+                            label = "Prompt",
                             icon = Icons.Filled.RecordVoiceOver,
                             selected = creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS,
                             onClick = { viewModel.setCreationMode(CreationMode.PROMPT_TO_VOICE_CLIPS) },
@@ -261,7 +279,7 @@ fun CreateStudioScreen(
                                 .testTag("mode_prompt_voice_clips"),
                         )
                         ModeTogglePill(
-                            label = CreationMode.SCRIPT_TO_MOTION.label,
+                            label = "Script",
                             icon = Icons.Filled.MovieCreation,
                             selected = creationMode == CreationMode.SCRIPT_TO_MOTION,
                             onClick = { viewModel.setCreationMode(CreationMode.SCRIPT_TO_MOTION) },
@@ -269,7 +287,190 @@ fun CreateStudioScreen(
                                 .weight(1f)
                                 .testTag("mode_script_motion"),
                         )
+                        ModeTogglePill(
+                            label = CreationMode.SCRIPT_TO_AI_STORY.label,
+                            icon = Icons.Filled.AutoStories,
+                            selected = creationMode == CreationMode.SCRIPT_TO_AI_STORY,
+                            onClick = { viewModel.setCreationMode(CreationMode.SCRIPT_TO_AI_STORY) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("mode_script_ai_story"),
+                        )
                     }
+                }
+
+                if (creationMode == CreationMode.SCRIPT_TO_AI_STORY) {
+                    // AI Story 4-Step Auto Pipeline & Image Engine Card
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "AI Story Image → Voice Pipeline",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Subtitles,
+                                            contentDescription = "Live lyrics enabled",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "Lyrics ON",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "1. Split Script  →  2. Generate All Images  →  3. Create Voice  →  4. Sync Video + Live Lyrics",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StoryImageEngine.entries.forEach { engine ->
+                                    val selected = engine == storyImageEngine
+                                    val isKeyMissing = engine == StoryImageEngine.CHATGPT_OPENAI && !viewModel.isOpenAiKeyConfigured
+                                    Surface(
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(74.dp)
+                                            .clip(MaterialTheme.shapes.medium)
+                                            .clickable { viewModel.setStoryImageEngine(engine) }
+                                            .testTag("story_image_engine_${engine.name}"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = engine.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = if (isKeyMissing) "Needs OPENAI_API_KEY" else "Ready",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isKeyMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (storyImageEngine == StoryImageEngine.CHATGPT_OPENAI && !viewModel.isOpenAiKeyConfigured) {
+                                Text(
+                                    text = "ChatGPT image generation-er jonno AI Studio Secrets panel-e OPENAI_API_KEY add korun, athoba key charai chalate 'Built-in AI' select korun.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                // Video Type Selector Card (Documentary / 2D Animation / 3D Animation / Motion Graphics / Psychology Reel)
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Video Type",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = videoCategory.shortTag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val gridRows = listOf(
+                                listOf(VideoCategory.ANIMATION, VideoCategory.ANIMATION_3D),
+                                listOf(VideoCategory.DOCUMENTARY, VideoCategory.MOTION_GRAPHICS),
+                                listOf(VideoCategory.PSYCHOLOGY_REEL, VideoCategory.DARK_TIKTOK_EDIT),
+                            )
+                            gridRows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rowItems.forEach { cat ->
+                                        VideoCategoryOptionCard(
+                                            category = cat,
+                                            selected = cat == videoCategory,
+                                            showSubtitle = rowItems.size == 1,
+                                            onClick = { viewModel.setVideoCategory(cat) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("video_category_${cat.name}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 }
 
                 if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
@@ -959,10 +1160,10 @@ fun CreateStudioScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = if (creationMode == CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                            stringResource(R.string.generate_voice_clips_cta)
-                        } else {
-                            stringResource(R.string.generate_video_cta)
+                        text = when (creationMode) {
+                            CreationMode.PROMPT_TO_VOICE_CLIPS -> stringResource(R.string.generate_voice_clips_cta)
+                            CreationMode.SCRIPT_TO_MOTION -> stringResource(R.string.generate_video_cta)
+                            CreationMode.SCRIPT_TO_AI_STORY -> "Generate Images → Voice → Video"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -1078,6 +1279,93 @@ private fun ModeTogglePill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun VideoCategoryOptionCard(
+    category: VideoCategory,
+    selected: Boolean,
+    showSubtitle: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val icon = when (category) {
+        VideoCategory.DOCUMENTARY -> Icons.Filled.MovieCreation
+        VideoCategory.ANIMATION -> Icons.Filled.Animation
+        VideoCategory.ANIMATION_3D -> Icons.Filled.ViewInAr
+        VideoCategory.MOTION_GRAPHICS -> Icons.Filled.AutoGraph
+        VideoCategory.PSYCHOLOGY_REEL -> Icons.Filled.Psychology
+        VideoCategory.DARK_TIKTOK_EDIT -> Icons.Filled.Bolt
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+        ),
+        modifier = modifier
+            .height(if (showSubtitle) 82.dp else 74.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = category.label,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Surface(
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    shape = RoundedCornerShape(4.dp),
+                ) {
+                    Text(
+                        text = category.shortTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Column {
+                Text(
+                    text = category.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showSubtitle) {
+                    Text(
+                        text = category.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

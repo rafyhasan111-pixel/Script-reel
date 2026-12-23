@@ -13,6 +13,7 @@ import com.example.data.model.SceneBeatRole
 import com.example.data.model.SceneItem
 import com.example.data.model.SceneVisualType
 import com.example.data.model.TransitionType
+import com.example.data.model.VideoCategory
 import com.example.data.model.VisualStyle
 import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoicePersona
@@ -37,6 +38,7 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -47,7 +49,7 @@ private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val VOICE_ANALYSIS_TIMEOUT_MS = 30_000L
 private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
@@ -59,6 +61,12 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "rate limit",
     "too many requests",
     "deadline exceeded",
+    "something unexpected",
+    "internal error",
+    "internal server",
+    "try again later",
+    "busy",
+    "temporarily",
 )
 
 data class StoryboardPlan(
@@ -169,6 +177,11 @@ class StoryboardGenerator {
                 ),
             ),
         ),
+        optionalProperties = listOf(
+            "headerSubtitle",
+            "directorNotes",
+            "isPower48Theme",
+        ),
     )
 
     private val voiceAnalysisSchema = Schema.obj(
@@ -224,9 +237,25 @@ class StoryboardGenerator {
         )
     }
 
+    private fun storyboardJsonOnlyConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     private val primaryStoryboardModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
+            generationConfig = storyboardConfig(ThinkingLevel.LOW),
+            systemInstruction = systemDirectorInstruction,
+        )
+    }
+
+    private val secondaryStoryboardModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
             generationConfig = storyboardConfig(ThinkingLevel.LOW),
             systemInstruction = systemDirectorInstruction,
         )
@@ -236,6 +265,14 @@ class StoryboardGenerator {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = storyboardConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = systemDirectorInstruction,
+        )
+    }
+
+    private val rescueJsonOnlyModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = storyboardJsonOnlyConfig(ThinkingLevel.MINIMAL),
             systemInstruction = systemDirectorInstruction,
         )
     }
@@ -254,19 +291,42 @@ class StoryboardGenerator {
         )
     }
 
+    private fun isNonRetryableAuthError(e: Exception): Boolean {
+        val message = buildString {
+            append(e.message.orEmpty())
+            append(' ')
+            append(e.cause?.message.orEmpty())
+        }.lowercase()
+        return "app check" in message ||
+            "api key" in message ||
+            "permission denied" in message ||
+            "unauthenticated" in message ||
+            NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
+        if (isNonRetryableAuthError(e)) {
+            return false
+        }
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is ServerException) {
             return true
         }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        val message = buildString {
+            append(e.message.orEmpty())
+            append(' ')
+            append(e.cause?.message.orEmpty())
+        }.lowercase()
+        if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        ) {
+            return true
         }
-        return false
+        // Firebase AI SDK sometimes wraps overloaded/503 responses in UnknownException or generic subclasses
+        val simpleName = e::class.java.simpleName.lowercase()
+        return "unknown" in simpleName ||
+            "unavailable" in simpleName ||
+            "timeout" in simpleName ||
+            "firebaseai" in simpleName
     }
 
     private suspend fun <T> runWithFallback(
@@ -276,20 +336,42 @@ class StoryboardGenerator {
         fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T,
     ): T {
-        try {
-            return withTimeout(primaryTimeoutMs) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
+        return runWithModelChain(
+            attempts = listOf(
+                Triple("primary", primary, primaryTimeoutMs),
+                Triple("fallback", fallback, fallbackTimeoutMs),
+            ),
+            block = block,
+        )
+    }
+
+    private suspend fun <T> runWithModelChain(
+        attempts: List<Triple<String, GenerativeModel, Long>>,
+        block: suspend (GenerativeModel) -> T,
+    ): T {
+        var lastError: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            val (label, model, timeoutMs) = attempt
+            try {
+                return withTimeout(timeoutMs) { block(model) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Model attempt '$label' timed out after ${timeoutMs}ms", e)
+                lastError = e
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Model attempt '$label' failed (${e::class.java.simpleName}: ${e.message})", e)
+                if (isNonRetryableAuthError(e)) {
+                    throw e
+                }
+                lastError = e
             }
-            Log.w(TAG, "Primary model hit transient failure; falling back", e)
+            if (index < attempts.lastIndex) {
+                delay(700L * (index + 1))
+            }
         }
-        return withTimeout(fallbackTimeoutMs) { block(fallback) }
+        throw lastError ?: IllegalStateException("AI servers are currently busy. Please try again.")
     }
 
     suspend fun analyzeCustomVoiceSample(
@@ -356,23 +438,38 @@ class StoryboardGenerator {
         aspectRatio: AspectRatioOption,
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     ): StoryboardPlan {
-        val auto48Laws = detectPower48Laws(script)
+        val auto48Laws = videoCategory == VideoCategory.DOCUMENTARY && detectPower48Laws(script)
         val effectiveStyle = if (auto48Laws) VisualStyle.POWER_48_LAWS else visualStyle
         val wordCount = script.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val targetSceneCount = if (effectiveStyle.isDarkFramed) {
+        val targetSceneCount = if (effectiveStyle.isDarkFramed || videoCategory == VideoCategory.PSYCHOLOGY_REEL) {
             (wordCount / 8).coerceIn(6, 26)
         } else {
             (wordCount / 11).coerceIn(5, 28)
         }
         val prompt = buildString {
+            appendLine("VIDEO PRODUCTION CATEGORY: ${videoCategory.label.uppercase()} (${videoCategory.subtitle}).")
             if (auto48Laws) {
                 appendLine("THEME DETECTED: THE 48 LAWS OF POWER (Robert Greene). Use isPower48Theme=true, black & deep navy color grading, historical royal environments, ancient kings/emperors/strategists, chess, crowns, mirrors, masks, dramatic chiaroscuro documentary cinematography. NO cartoons or random stock footage.")
             }
-            if (effectiveStyle.isDarkFramed) {
-                appendLine("Direct this script into a high-retention cinematic dark documentary with $targetSceneCount meaning-matched visual cuts covering EVERY sentence without dropping or altering meaning:")
-            } else {
-                appendLine("Direct this script into a CapCut-style multi-scene cinematic documentary with $targetSceneCount meaning-matched visual beats covering EVERY single sentence without dropping any text:")
+            when (videoCategory) {
+                VideoCategory.ANIMATION ->
+                    appendLine("Direct this script into a vivid 2D ANIMATED STORY video with $targetSceneCount animated beats covering EVERY sentence. Rotate motionTemplate across CHARACTER_SILHOUETTE, MIND_MAP_NODES, TIMELINE_REVEAL, and KINETIC_TYPOGRAPHY (plus matching psychologyAnimation motifs).")
+                VideoCategory.ANIMATION_3D ->
+                    appendLine("Direct this script into a cinematic 3D ANIMATED video with $targetSceneCount depth-filled 3D beats covering EVERY sentence. Rotate motionTemplate across CUBE_CAROUSEL_3D, HOLO_SPHERE_3D, FLOATING_CARDS_3D, and TUNNEL_PORTAL_3D! Write vivid 3D CGI scene descriptions suitable for Pixar / Unreal Engine 5 style depth renders.")
+                VideoCategory.MOTION_GRAPHICS ->
+                    appendLine("Direct this script into a sleek MOTION GRAPHICS EXPLAINER video (Remotion / modern studio style) with $targetSceneCount crisp animated beats covering EVERY sentence. Rotate motionTemplate across ANIMATED_INFOGRAPHIC, TIMELINE_REVEAL, MIND_MAP_NODES, SPLIT_COMPARISON, DATA_PULSE_BARS, and KINETIC_TYPOGRAPHY. Include concrete numbers or percentages in motionHeadline whenever relevant!")
+                VideoCategory.PSYCHOLOGY_REEL ->
+                    appendLine("Direct this script into a high-retention dark psychology reel with $targetSceneCount rapid visual cuts covering EVERY sentence without dropping or altering meaning.")
+                VideoCategory.DARK_TIKTOK_EDIT ->
+                    appendLine("Direct this script into a viral TikTok/Reels DARK PSYCHOLOGY EDIT with $targetSceneCount fast, moody visual cuts (2 to 3.5 seconds each!) covering EVERY sentence. Match the vibe of dark atmospheric anime/cinema psychology edits: glowing red eyes in shadow, lone figure under dark blue moonlight, red glowing clock silhouette, surreal floating eyes in dark water, dark mirror reflection, shadow figure in crimson corridor, crowd of red-blindfolded silhouettes with one figure breaking free.")
+                VideoCategory.DOCUMENTARY ->
+                    if (effectiveStyle.isDarkFramed) {
+                        appendLine("Direct this script into a high-retention cinematic dark documentary with $targetSceneCount meaning-matched visual cuts covering EVERY sentence without dropping or altering meaning:")
+                    } else {
+                        appendLine("Direct this script into a CapCut-style multi-scene cinematic documentary with $targetSceneCount meaning-matched visual beats covering EVERY single sentence without dropping any text:")
+                    }
             }
             appendLine("---")
             appendLine(script.trim())
@@ -383,35 +480,51 @@ class StoryboardGenerator {
                 appendLine("Preferred narration locale: ${voiceLanguage.localeTag}")
             }
             appendLine("Editing rules:")
-            if (effectiveStyle == VisualStyle.POWER_48_LAWS) {
+            if (effectiveStyle == VisualStyle.POWER_48_LAWS && videoCategory != VideoCategory.MOTION_GRAPHICS && videoCategory != VideoCategory.ANIMATION && videoCategory != VideoCategory.ANIMATION_3D) {
                 appendLine("- projectTitle should be sharp and authoritative like 'The Laws - 7/48', 'LAW 01', or 'THE ART OF POWER'.")
                 appendLine("- Every beat's aiImagePrompt MUST be a photorealistic 35mm documentary still in black and deep navy color grading with subtle warm gold/candlelight highlights, royal historical or dark psychological composition strictly illustrating the spoken sentence, NO text, NO cartoons.")
                 appendLine("- Prefer ROYAL_CHAMBER, TENSION_PULSE, and RISING_SWELL backgroundSoundCue values with deliberate SLOW_ZOOM_IN, PAN_UP, DOLLY_LEFT, and DOLLY_RIGHT camera movements.")
-            } else if (effectiveStyle == VisualStyle.DARK_BOX_EDITION) {
+            } else if (effectiveStyle == VisualStyle.DARK_BOX_EDITION && videoCategory == VideoCategory.PSYCHOLOGY_REEL) {
                 appendLine("- projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'STAY SILENT', 'READ MINDS', 'POWER MOVE'.")
                 appendLine("- headerSubtitle MUST be a matching 2-3 word Bengali subtitle like 'চালাক হও', 'নীরব থাকো', 'মন পড়ো' (if narration is Bengali/Banglish).")
                 appendLine("- Every beat's aiImagePrompt MUST describe a striking, dark psychology editorial illustration (no embedded text, rich ink/painted grain texture, dramatic crimson red/black/ivory contrast, symbolic metaphor matching that exact sentence).")
                 appendLine("- Pace cuts tightly (2.5 to 4.5 seconds per beat) so visuals constantly change like a viral Shorts reel.")
-            } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
+            } else if (effectiveStyle == VisualStyle.TIKTOK_DARK_EDIT || videoCategory == VideoCategory.DARK_TIKTOK_EDIT) {
+                appendLine("- Pace cuts tightly (2.0 to 3.5 seconds per beat) with crisp dip-to-black cuts between every phrase.")
+                appendLine("- Every beat's aiImagePrompt MUST describe a moody, dark atmospheric anime/cinematic digital art still (deep midnight blue, blood crimson accents, pitch-black shadows, glowing eyes, intense silhouettes, mirrors, clocks, shadow corridors, surreal psychological metaphors matching that exact sentence). NO text, NO watermarks.")
+                appendLine("- Keep narrationEmotion mostly MYSTERIOUS, SERIOUS, SUSPENSEFUL, or AUTHORITATIVE, and backgroundSoundCue TENSION_PULSE or LOW_DRONE.")
+            } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME && videoCategory != VideoCategory.MOTION_GRAPHICS && videoCategory != VideoCategory.ANIMATION && videoCategory != VideoCategory.ANIMATION_3D) {
                 appendLine("- projectTitle should be a short dramatic hook like 'The Laws - 7/48', 'Dark Rule - 1/3', or 'Power Principle'.")
                 appendLine("- Every beat's aiImagePrompt MUST describe a moody chiaroscuro dark cinema still (no embedded text, silhouette or intense close-up, deep shadows, crimson/amber rim lighting, matching that exact line).")
                 appendLine("- Pace cuts tightly (2.5 to 4.5 seconds per beat) so clips cut sharply to black between beats.")
             } else {
-                appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second documentary cuts where every single shot strictly visualizes the spoken narration.")
+                appendLine("- Split long sentences or paragraphs into brisk 3.5 to 6.5 second cuts where every single shot strictly visualizes the spoken narration.")
             }
             appendLine("- Preserve ALL of the user's script text and original language (Bengali, English, or mixed Bangla-English) across narrationText.")
             appendLine("- Every scene MUST have a unique visualDescription, unique aiImagePrompt, and unique short English clipSearchQuery.")
-            appendLine("- Prefer ${if (effectiveStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION and LOWER_THIRD_SPLIT"} template.")
+            when (videoCategory) {
+                VideoCategory.ANIMATION -> appendLine("- Use ONLY CHARACTER_SILHOUETTE, MIND_MAP_NODES, TIMELINE_REVEAL, KINETIC_TYPOGRAPHY, or SPOTLIGHT_CARD templates.")
+                VideoCategory.ANIMATION_3D -> appendLine("- Use ONLY CUBE_CAROUSEL_3D, HOLO_SPHERE_3D, FLOATING_CARDS_3D, or TUNNEL_PORTAL_3D templates.")
+                VideoCategory.MOTION_GRAPHICS -> appendLine("- Use ONLY ANIMATED_INFOGRAPHIC, TIMELINE_REVEAL, MIND_MAP_NODES, SPLIT_COMPARISON, DATA_PULSE_BARS, or KINETIC_TYPOGRAPHY templates.")
+                else -> appendLine("- Prefer ${if (effectiveStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION and LOWER_THIRD_SPLIT"} template.")
+            }
         }
 
+        val defaultTpl = when (videoCategory) {
+            VideoCategory.ANIMATION -> MotionTemplate.CHARACTER_SILHOUETTE
+            VideoCategory.ANIMATION_3D -> MotionTemplate.CUBE_CAROUSEL_3D
+            VideoCategory.MOTION_GRAPHICS -> MotionTemplate.ANIMATED_INFOGRAPHIC
+            else -> if (effectiveStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION
+        }
         val rawJson = streamStructuredJson(prompt)
         return parseStoryboardJson(
             rawJson = rawJson,
             visualStyle = effectiveStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = if (effectiveStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
+            defaultTemplateOverride = defaultTpl,
             explicitScript = script.trim(),
             forcedPower48 = auto48Laws,
+            videoCategory = videoCategory,
         )
     }
 
@@ -422,13 +535,14 @@ class StoryboardGenerator {
         aspectRatio: AspectRatioOption,
         visualStyle: VisualStyle,
         voiceLanguage: VoiceLanguageOption,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     ): StoryboardPlan {
-        val auto48Laws = detectPower48Laws(topicPrompt)
+        val auto48Laws = videoCategory == VideoCategory.DOCUMENTARY && detectPower48Laws(topicPrompt)
         val effectiveStyle = if (auto48Laws) VisualStyle.POWER_48_LAWS else visualStyle
         val isAutoLength = targetSeconds <= 0
         val safeSeconds = if (isAutoLength) 0 else targetSeconds.coerceIn(15, 300)
         val sceneCount = if (isAutoLength) {
-            if (effectiveStyle.isDarkFramed) "6 to 14" else "5 to 12"
+            if (effectiveStyle.isDarkFramed || videoCategory == VideoCategory.PSYCHOLOGY_REEL) "6 to 14" else "5 to 12"
         } else if (effectiveStyle.isDarkFramed) {
             when {
                 safeSeconds <= 20 -> "5 to 7"
@@ -449,7 +563,8 @@ class StoryboardGenerator {
         }
         val approxTotalWords = if (isAutoLength) 0 else (safeSeconds * 2.3f).toInt()
         val prompt = buildString {
-            appendLine("The user gave a documentary topic/prompt:")
+            appendLine("VIDEO PRODUCTION CATEGORY: ${videoCategory.label.uppercase()} (${videoCategory.subtitle}).")
+            appendLine("The user gave a topic/prompt:")
             appendLine("\"${topicPrompt.trim()}\"")
             if (auto48Laws) {
                 appendLine("THEME DETECTED: THE 48 LAWS OF POWER (Robert Greene). Set isPower48Theme=true. Use black & deep navy color grading, historical royal environments, ancient kings/emperors/strategists, chess, crowns, masks, mirrors, dramatic chiaroscuro documentary cinematography. NO cartoons.")
@@ -470,47 +585,115 @@ class StoryboardGenerator {
             } else {
                 appendLine("   Match the language of the user's topic prompt (if written in Bengali or Banglish asking for Bangla, write natural Bengali; if English, write crisp English).")
             }
-            if (effectiveStyle == VisualStyle.POWER_48_LAWS) {
-                appendLine("2. projectTitle should be sharp and regal like 'The Laws - 7/48', 'LAW 07', or 'POWER & STRATEGY'.")
-                appendLine("3. Break into $sceneCount meaning-matched scenes. Every aiImagePrompt MUST be a photorealistic 35mm documentary still in black and deep navy grading with dramatic shadows, subtle antique gold rim light, historical royal courts/emperors/chess/masks/mirrors matching the exact line.")
-            } else if (effectiveStyle == VisualStyle.DARK_BOX_EDITION) {
-                appendLine("2. projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'DARK MIND', 'SILENT POWER'. headerSubtitle MUST be a matching 2-3 word Bengali subtitle (e.g. 'চালাক হও') if narration is Bengali.")
-                appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a bold, dark psychology editorial art illustration (no embedded text, rich textured ink/canvas, dramatic crimson/black/ivory contrast, powerful metaphor matching the spoken line).")
-            } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
-                appendLine("2. projectTitle should be a short dramatic hook like 'The Laws - 7/48' or 'Power Rule - 1/5' (so the last number stands out in crimson red).")
-                appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a dramatic chiaroscuro dark cinema film still (no text, moody shadows, crimson rim light, intense visual storytelling).")
-            } else {
-                appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) where every visual strictly matches its narration.")
+            when (videoCategory) {
+                VideoCategory.ANIMATION -> {
+                    appendLine("2. Design $sceneCount vivid 2D ANIMATED scenes using CHARACTER_SILHOUETTE, MIND_MAP_NODES, TIMELINE_REVEAL, and KINETIC_TYPOGRAPHY.")
+                    appendLine("3. Include expressive psychologyAnimation motifs where relevant so every beat feels alive with motion.")
+                }
+                VideoCategory.ANIMATION_3D -> {
+                    appendLine("2. Design $sceneCount dynamic 3D ANIMATED scenes rotating across CUBE_CAROUSEL_3D, HOLO_SPHERE_3D, FLOATING_CARDS_3D, and TUNNEL_PORTAL_3D.")
+                    appendLine("3. Write dramatic 3D CGI scene prompts (volumetric lighting, Unreal Engine 5 depth, sleek glass/metallic textures) matching each narration beat.")
+                }
+                VideoCategory.MOTION_GRAPHICS -> {
+                    appendLine("2. Design $sceneCount sleek MOTION GRAPHICS explainer beats using ANIMATED_INFOGRAPHIC, TIMELINE_REVEAL, MIND_MAP_NODES, SPLIT_COMPARISON, DATA_PULSE_BARS, and KINETIC_TYPOGRAPHY.")
+                    appendLine("3. Keep headlines ultra-crisp and include real stats/numbers (e.g. '80%', '3 Steps', 'Law 7') wherever helpful for animated counters.")
+                }
+                else -> {
+                    if (effectiveStyle == VisualStyle.POWER_48_LAWS) {
+                        appendLine("2. projectTitle should be sharp and regal like 'The Laws - 7/48', 'LAW 07', or 'POWER & STRATEGY'.")
+                        appendLine("3. Break into $sceneCount meaning-matched scenes. Every aiImagePrompt MUST be a photorealistic 35mm documentary still in black and deep navy grading with dramatic shadows, subtle antique gold rim light, historical royal courts/emperors/chess/masks/mirrors matching the exact line.")
+                    } else if (effectiveStyle == VisualStyle.DARK_BOX_EDITION) {
+                        appendLine("2. projectTitle MUST be a punchy 2-3 word English uppercase hook like 'BE CLEVER', 'DARK MIND', 'SILENT POWER'. headerSubtitle MUST be a matching 2-3 word Bengali subtitle (e.g. 'চালাক হও') if narration is Bengali.")
+                        appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a bold, dark psychology editorial art illustration (no embedded text, rich textured ink/canvas, dramatic crimson/black/ivory contrast, powerful metaphor matching the spoken line).")
+                    } else if (effectiveStyle == VisualStyle.TIKTOK_DARK_EDIT || videoCategory == VideoCategory.DARK_TIKTOK_EDIT) {
+                        appendLine("2. Write a gripping viral short-form Dark Psychology script: 1 hypnotic hook line opening with a bold promise, 3-4 sharp practical psychological tricks (eye contact, silence, low voice, mystery, mirroring, active listening), and a crisp closing follow/CTA line.")
+                        appendLine("3. Cut into $sceneCount rapid moody visual beats (2.0 to 3.5 seconds per beat!). Every aiImagePrompt MUST describe a dark atmospheric anime/cinematic psychological visual (glowing red eyes in darkness, lone silhouette under dark blue moon, crimson glowing wall clock, dark mirror reflection, surreal floating eyes in dark water, shadow monster, figure walking into magenta/red corridor, red-blindfolded crowd with one white figure breaking away — strictly matching each spoken line, NO text, NO letters, NO watermarks).")
+                        appendLine("4. Set transitionType to FADE_BLACK or ZOOM_PUNCH and cameraMovement to SLOW_ZOOM_IN, SLOW_ZOOM_OUT, or DOLLY_LEFT.")
+                    } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
+                        appendLine("2. projectTitle should be a short dramatic hook like 'The Laws - 7/48' or 'Power Rule - 1/5' (so the last number stands out in crimson red).")
+                        appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a dramatic chiaroscuro dark cinema film still (no text, moody shadows, crimson rim light, intense visual storytelling).")
+                    } else {
+                        appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) where every visual strictly matches its narration.")
+                    }
+                }
             }
             appendLine("4. Give EVERY beat a unique visualDescription, unique aiImagePrompt, intentional cameraMovement, appropriate backgroundSoundCue, and unique English clipSearchQuery.")
             appendLine("5. Target aspect ratio: ${aspectRatio.tag}, visual palette: ${effectiveStyle.label}.")
-            appendLine("6. Prefer ${if (effectiveStyle.isDarkFramed) "DARK_VIRAL_FRAME" else "CINEMATIC_CAPTION or LOWER_THIRD_SPLIT"} motion template.")
         }
 
+        val defaultTpl = when (videoCategory) {
+            VideoCategory.ANIMATION -> MotionTemplate.CHARACTER_SILHOUETTE
+            VideoCategory.ANIMATION_3D -> MotionTemplate.CUBE_CAROUSEL_3D
+            VideoCategory.MOTION_GRAPHICS -> MotionTemplate.ANIMATED_INFOGRAPHIC
+            else -> if (effectiveStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION
+        }
         val rawJson = streamStructuredJson(prompt)
         return parseStoryboardJson(
             rawJson = rawJson,
             visualStyle = effectiveStyle,
             voiceLanguage = voiceLanguage,
-            defaultTemplateOverride = if (effectiveStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else MotionTemplate.CINEMATIC_CAPTION,
+            defaultTemplateOverride = defaultTpl,
             explicitScript = null,
             forcedPower48 = auto48Laws,
+            videoCategory = videoCategory,
         )
     }
 
     private suspend fun streamStructuredJson(prompt: String): String {
-        val rawJson = runWithFallback(
-            primary = primaryStoryboardModel,
-            fallback = fallbackStoryboardModel,
-        ) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
+        val rawJson = try {
+            runWithModelChain(
+                attempts = listOf(
+                    Triple("gemini-4-hydrogen", primaryStoryboardModel, PRIMARY_TIMEOUT_MS),
+                    Triple("gemini-3.8-flash", secondaryStoryboardModel, PRIMARY_TIMEOUT_MS),
+                    Triple("gemini-3.5-flash-lite", fallbackStoryboardModel, FALLBACK_TIMEOUT_MS),
+                ),
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
                 }
+                val result = buffer.toString()
+                if (result.isBlank()) {
+                    throw IllegalStateException("Empty storyboard stream")
+                }
+                // Validate JSON completeness before accepting
+                JSONObject(result)
+                result
             }
-            buffer.toString()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isNonRetryableAuthError(e)) {
+                throw e
+            }
+            Log.w(TAG, "All structured schema models failed; attempting schema-free JSON rescue", e)
+            delay(1_000L)
+            val rescuePrompt = prompt + "\n\nReturn ONLY a valid JSON object with keys: " +
+                "projectTitle, headerSubtitle, detectedLocaleTag, directorNotes, isPower48Theme, and scenes " +
+                "(array of objects with narrationText, visualDescription, motionHeadline, captionSubtitle, " +
+                "motionTemplate, transitionType, cameraMovement, backgroundSoundCue, clipSearchQuery, fallbackClipQuery, " +
+                "aiImagePrompt, accentHex, estimatedDurationMs, recommendedVisualType, beatRole, energyLevel, visualReason, " +
+                "psychologyAnimation, narrationEmotion)."
+            val rescueText = withTimeout(FALLBACK_TIMEOUT_MS) {
+                val buffer = StringBuilder()
+                rescueJsonOnlyModel.generateContentStream(rescuePrompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
+                }
+                buffer.toString()
+            }.trim()
+            val startIdx = rescueText.indexOf('{')
+            val endIdx = rescueText.lastIndexOf('}')
+            if (startIdx >= 0 && endIdx > startIdx) {
+                rescueText.substring(startIdx, endIdx + 1)
+            } else {
+                rescueText
+            }
         }
         if (rawJson.isBlank()) {
             throw IllegalStateException("AI director returned an empty storyboard.")
@@ -525,13 +708,15 @@ class StoryboardGenerator {
         defaultTemplateOverride: MotionTemplate?,
         explicitScript: String?,
         forcedPower48: Boolean = false,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     ): StoryboardPlan {
         val root = JSONObject(rawJson)
         val title = root.optString("projectTitle", "Untitled Motion Reel").ifBlank { "Motion Reel" }
         val headerSubtitle = root.optString("headerSubtitle", "").trim()
         val directorNotes = root.optString("directorNotes", "").trim()
         val aiFlagPower48 = root.optBoolean("isPower48Theme", false)
-        val isPower48 = forcedPower48 || aiFlagPower48 || detectPower48Laws("$title $directorNotes ${explicitScript.orEmpty()}")
+        val isPower48 = videoCategory == VideoCategory.DOCUMENTARY &&
+            (forcedPower48 || aiFlagPower48 || detectPower48Laws("$title $directorNotes ${explicitScript.orEmpty()}"))
         val resolvedStyle = if (isPower48) VisualStyle.POWER_48_LAWS else visualStyle
         val detectedLocale = if (voiceLanguage != VoiceLanguageOption.AUTO) {
             voiceLanguage.localeTag
@@ -539,18 +724,55 @@ class StoryboardGenerator {
             root.optString("detectedLocaleTag", "en-US").ifBlank { "en-US" }
         }
 
+        val animRotation = listOf(
+            MotionTemplate.CHARACTER_SILHOUETTE,
+            MotionTemplate.MIND_MAP_NODES,
+            MotionTemplate.TIMELINE_REVEAL,
+            MotionTemplate.KINETIC_TYPOGRAPHY,
+        )
+        val anim3DRotation = listOf(
+            MotionTemplate.CUBE_CAROUSEL_3D,
+            MotionTemplate.HOLO_SPHERE_3D,
+            MotionTemplate.FLOATING_CARDS_3D,
+            MotionTemplate.TUNNEL_PORTAL_3D,
+        )
+        val mgfxRotation = listOf(
+            MotionTemplate.ANIMATED_INFOGRAPHIC,
+            MotionTemplate.TIMELINE_REVEAL,
+            MotionTemplate.MIND_MAP_NODES,
+            MotionTemplate.SPLIT_COMPARISON,
+            MotionTemplate.DATA_PULSE_BARS,
+        )
+
         val scenesArray = root.getJSONArray("scenes")
         val scenes = buildList {
             for (i in 0 until scenesArray.length()) {
                 val obj = scenesArray.getJSONObject(i)
-                val fallbackTpl = defaultTemplateOverride
-                    ?: MotionTemplate.entries[i % MotionTemplate.entries.size]
-                val template = if (resolvedStyle.isDarkFramed) {
-                    MotionTemplate.DARK_VIRAL_FRAME
-                } else {
-                    runCatching {
-                        MotionTemplate.valueOf(obj.optString("motionTemplate"))
-                    }.getOrDefault(fallbackTpl)
+                val fallbackTpl = when (videoCategory) {
+                    VideoCategory.ANIMATION -> animRotation[i % animRotation.size]
+                    VideoCategory.ANIMATION_3D -> anim3DRotation[i % anim3DRotation.size]
+                    VideoCategory.MOTION_GRAPHICS -> mgfxRotation[i % mgfxRotation.size]
+                    else -> defaultTemplateOverride ?: MotionTemplate.entries[i % MotionTemplate.entries.size]
+                }
+                val parsedTpl = runCatching {
+                    MotionTemplate.valueOf(obj.optString("motionTemplate"))
+                }.getOrDefault(fallbackTpl)
+                val template = when (videoCategory) {
+                    VideoCategory.ANIMATION ->
+                        if (parsedTpl == MotionTemplate.DARK_VIRAL_FRAME || parsedTpl == MotionTemplate.CINEMATIC_CAPTION) {
+                            fallbackTpl
+                        } else {
+                            parsedTpl
+                        }
+                    VideoCategory.ANIMATION_3D ->
+                        if (parsedTpl in anim3DRotation) parsedTpl else fallbackTpl
+                    VideoCategory.MOTION_GRAPHICS ->
+                        if (parsedTpl == MotionTemplate.DARK_VIRAL_FRAME || parsedTpl == MotionTemplate.CINEMATIC_CAPTION) {
+                            fallbackTpl
+                        } else {
+                            parsedTpl
+                        }
+                    else -> if (resolvedStyle.isDarkFramed) MotionTemplate.DARK_VIRAL_FRAME else parsedTpl
                 }
 
                 val beatRole = runCatching {
@@ -824,6 +1046,7 @@ class StoryboardGenerator {
         aspectRatio: AspectRatioOption,
         visualStyle: VisualStyle = VisualStyle.KINETIC_NEON,
         beatRole: SceneBeatRole = SceneBeatRole.BUILDUP,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     ): Bitmap {
         val targetAspect = if (visualStyle.isDarkFramed) {
             if (visualStyle == VisualStyle.DARK_BOX_EDITION) {
@@ -859,13 +1082,17 @@ class StoryboardGenerator {
             SceneBeatRole.BUILDUP -> "atmospheric storytelling depth, clear focal subject"
         }
 
-        val styleDirective = when (visualStyle) {
-            VisualStyle.POWER_48_LAWS ->
+        val styleDirective = when {
+            videoCategory == VideoCategory.ANIMATION_3D ->
+                "Ultra-detailed cinematic 3D CGI render, Unreal Engine 5 and Octane Render quality, volumetric lighting, realistic glass and metallic reflections, deep atmospheric depth of field, sleek glowing rim lights, $roleCue, absolutely NO text, NO letters, NO watermarks"
+            visualStyle == VisualStyle.POWER_48_LAWS ->
                 "Premium photorealistic historical documentary film still inspired by The 48 Laws of Power, dark psychological atmosphere, black and deep navy blue color grading (#040812), dramatic chiaroscuro shadows, subtle antique gold candlelight rim light, royal palace/throne room/ancient kings/emperors/strategists/chess/masks/crowns/mirrors symbolism, 35mm anamorphic cinema lens, $roleCue, ABSOLUTELY NO cartoons, NO anime, NO childish graphics, NO text, NO letters, NO watermarks"
-            VisualStyle.DARK_BOX_EDITION ->
+            visualStyle == VisualStyle.DARK_BOX_EDITION ->
                 "Bold dark psychology editorial art illustration, surreal minimalist metaphor, rich paper/canvas ink grain texture, high-contrast crimson red, stark black, off-white, and subtle amber palette, $roleCue, absolutely NO text or letters or watermarks"
-            VisualStyle.DARK_VIRAL_FRAME ->
+            visualStyle == VisualStyle.DARK_VIRAL_FRAME ->
                 "Moody dark cinematic film still, chiaroscuro lighting, dramatic red or cold cyan rim light, deep shadows, high contrast 35mm movie frame, $roleCue, absolutely NO text or letters or watermarks"
+            visualStyle == VisualStyle.TIKTOK_DARK_EDIT ->
+                "Dark moody anime-inspired cinematic psychological illustration, deep midnight blue and pure black shadows with dramatic crimson red or cold ice-cyan glowing accents, high contrast, haunting silhouettes, surreal emotional atmosphere, widescreen dark cinema still aesthetic, $roleCue, absolutely NO text, NO subtitles, NO letters, NO watermark"
             else ->
                 "Cinematic photorealistic documentary video frame, atmospheric lighting, high contrast, $roleCue, absolutely NO cartoons, NO embedded text or watermarks"
         }

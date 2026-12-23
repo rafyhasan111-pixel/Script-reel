@@ -224,14 +224,14 @@ private fun ProjectCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MetaTag(project.aspectRatio.tag)
                     MetaTag(
-                        if (project.creationMode == com.example.data.model.CreationMode.PROMPT_TO_VOICE_CLIPS) {
-                            "Voice + Clips"
+                        if (project.creationMode == com.example.data.model.CreationMode.SCRIPT_TO_AI_STORY) {
+                            "AI STORY"
                         } else {
-                            "Motion"
+                            project.videoCategory.shortTag
                         }
                     )
+                    MetaTag(project.aspectRatio.tag)
                     MetaTag("${project.scenes.size} scenes • ${totalSec}s")
                     if (hasExportedMp4) {
                         Surface(

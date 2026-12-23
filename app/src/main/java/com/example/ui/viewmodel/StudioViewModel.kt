@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.OpenAiImageService
 import com.example.data.ai.StoryboardGenerator
 import com.example.data.local.CustomVoiceStore
 import com.example.data.local.ProjectRepository
@@ -26,7 +27,9 @@ import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
 import com.example.data.model.SceneVisualType
 import com.example.data.model.ScriptPreset
+import com.example.data.model.StoryImageEngine
 import com.example.data.model.TransitionType
+import com.example.data.model.VideoCategory
 import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VideoProject
 import com.example.data.model.VisualSourceMode
@@ -93,16 +96,28 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
     private val customVoiceStore = CustomVoiceStore(application)
     private val storyboardGenerator = StoryboardGenerator()
+    private val openAiImageService = OpenAiImageService()
     val clipMatcherService = ClipMatcherService(application)
     val voiceoverSynthesizer = VoiceoverSynthesizer(application)
     private val mp4Exporter = Mp4Exporter(application, clipMatcherService)
 
+    val isOpenAiKeyConfigured: Boolean
+        get() = openAiImageService.isConfigured()
+
+    private val _storyImageEngine = MutableStateFlow(
+        if (openAiImageService.isConfigured()) StoryImageEngine.CHATGPT_OPENAI else StoryImageEngine.BUILTIN_AI
+    )
+    val storyImageEngine: StateFlow<StoryImageEngine> = _storyImageEngine.asStateFlow()
+
     val projects: StateFlow<List<VideoProject>> = repository.observeProjects()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    // Studio Mode
+    // Studio Mode & Video Category
     private val _creationMode = MutableStateFlow(CreationMode.PROMPT_TO_VOICE_CLIPS)
     val creationMode: StateFlow<CreationMode> = _creationMode.asStateFlow()
+
+    private val _videoCategory = MutableStateFlow(VideoCategory.DOCUMENTARY)
+    val videoCategory: StateFlow<VideoCategory> = _videoCategory.asStateFlow()
 
     // Prompt -> Voice & Real Clips state
     private val _promptText = MutableStateFlow("")
@@ -194,6 +209,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     val promptPresets: List<PromptPreset> = listOf(
         PromptPreset(
+            label = "Dark Edit (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.AUTO_SCRIPT,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "কথা বলার সময় কাউকে নিজের কন্ট্রোলে আনার ৫টি ডার্ক সাইকোলজি ট্রিকস — চোখ, ২ সেকেন্ড নীরবতা, নিচু কণ্ঠস্বর ও রহস্য বজায় রাখার গোপন কৌশল",
+            style = VisualStyle.TIKTOK_DARK_EDIT,
+            visualSource = VisualSourceMode.AI_ART,
+            preferredPersona = VoicePersona.DARK_MYSTERIOUS_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.DARK_TIKTOK_EDIT,
+        ),
+        PromptPreset(
             label = "Be Clever (BN)",
             languageHint = VoiceLanguageOption.BENGALI_BD,
             tone = VoiceToneStyle.DOCUMENTARY,
@@ -205,6 +234,49 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             preferredPersona = VoicePersona.DARK_MYSTERIOUS_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.PSYCHOLOGY_REEL,
+        ),
+        PromptPreset(
+            label = "Motion Graphics (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.ENERGETIC,
+            duration = VideoDurationTarget.AUTO_SCRIPT,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "সফল হওয়ার ৩টি বিজ্ঞানসম্মত নিয়ম: ৮০% মানুষ প্রতিদিন ফোকাস হারায়, ডিপ ওয়ার্কের ধাপগুলো এবং ডিস্ট্রাকশন বনাম ফোকাস তুলনা — অ্যানিমেটেড স্ট্যাটস, টাইমলাইন ও VS মোশন গ্রাফিক্স ভিডিও",
+            style = VisualStyle.KINETIC_NEON,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.MOTION_GRAPHICS,
+        ),
+        PromptPreset(
+            label = "2D Animation (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.STORYTELLING,
+            duration = VideoDurationTarget.AUTO_SCRIPT,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "একজন সাধারণ স্বপ্নবাজ মানুষ কীভাবে নীরবে পরিশ্রম করে ৯৯% মানুষের চেয়ে এগিয়ে গেল — সিলুয়েট ক্যারেক্টার ও কনসেপ্ট ম্যাপসহ ২ডি অ্যানিমেশন গল্প",
+            style = VisualStyle.CYBER_WAVE,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.EMOTIONAL_STORYTELLING_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.ANIMATION,
+        ),
+        PromptPreset(
+            label = "3D Animation (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.AUTO_SCRIPT,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "ভবিষ্যতের কৃত্রিম বুদ্ধিমত্তা ও মহাকাশ প্রযুক্তি কীভাবে আগামী ১০ বছরে পুরো পৃথিবী বদলে দেবে — ঘূর্ণায়মান থ্রিডি কিউব, হলো গ্লোব, ডেপথ কার্ড ও হাইপার টানেলসহ সিনেম্যাটিক 3D ভিডিও",
+            style = VisualStyle.CYBER_WAVE,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.ANIMATION_3D,
         ),
         PromptPreset(
             label = "The Laws 7/48",
@@ -218,6 +290,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.DOCUMENTARY,
         ),
         PromptPreset(
             label = "মহাকাশ রহস্য (BN)",
@@ -231,6 +304,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
             showCaptions = true,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.DOCUMENTARY,
         ),
         PromptPreset(
             label = "Ocean Mysteries",
@@ -243,6 +317,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             visualSource = VisualSourceMode.AI_ART,
             showCaptions = true,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.DOCUMENTARY,
         ),
         PromptPreset(
             label = "বর্ষার শহর (BN)",
@@ -255,6 +330,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             visualSource = VisualSourceMode.AI_ART,
             showCaptions = true,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.ANIMATION,
         ),
     )
 
@@ -268,7 +344,44 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             preferredPersona = VoicePersona.DARK_MYSTERIOUS_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.PSYCHOLOGY_REEL,
             script = "কেউ তোমাকে বোকা বলেছে, আর তুমি সত্যিই নিজেকে বোকা ভাবতে শুরু করেছো? তাহলে সাবধান! কারণ তোমার সঙ্গে একটা সাইকোলজিক্যাল গেম খেলা হচ্ছে। সাইকোলজিতে একে বলা হয় লেবেলিং ইফেক্ট। মনে রেখো, কেউ তোমাকে কী নামে ডাকছে সেটাই তোমার পরিচয় নয়।",
+        ),
+        ScriptPreset(
+            label = "Motion Explainer",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            style = VisualStyle.KINETIC_NEON,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.MOTION_GRAPHICS,
+            script = "গবেষণায় দেখা গেছে, ৮০% মানুষ প্রতিদিন প্রথম ৩০ মিনিটেই তাদের ফোকাস হারিয়ে ফেলে। ধাপ ১: ফোন দূরে রাখুন। ধাপ ২: টানা ২৫ মিনিট এক কাজে মনোযোগ দিন। ধাপ ৩: ছোট বিরতি নিন। সাধারণ মানুষ বনাম হাই পারফর্মারদের আসল পার্থক্য হলো এই ধারাবাহিকতা।",
+        ),
+        ScriptPreset(
+            label = "2D Animated Story",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            style = VisualStyle.CYBER_WAVE,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.EMOTIONAL_STORYTELLING_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.ANIMATION,
+            script = "একটা অন্ধকার ঘরে দাঁড়িয়ে সে ভাবছিল তার স্বপ্ন কি কখনো সত্যি হবে। সবাই যখন থেমে গিয়েছিল, সে তখন প্রতিদিন একটি করে নতুন দক্ষতা শিখছিল। তার মনের ভেতরে তখন তৈরি হচ্ছিল আত্মবিশ্বাস, পরিকল্পনা আর অদম্য ইচ্ছাশক্তির এক নতুন মানচিত্র।",
+        ),
+        ScriptPreset(
+            label = "3D Sci-Fi Tech",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            style = VisualStyle.CYBER_WAVE,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.ANIMATION_3D,
+            script = "আগামী দশ বছরে প্রযুক্তি আমাদের পৃথিবীকে সম্পূর্ণ বদলে দেবে। কৃত্রিম বুদ্ধিমত্তা পুরো বিশ্বকে এক নতুন নেটওয়ার্কে যুক্ত করছে। প্রতিটি ডেটা, প্রতিটি সিদ্ধান্ত এবং প্রতিটি স্বপ্ন এখন এগিয়ে যাচ্ছে ত্রিমাত্রিক ভবিষ্যতের দিকে।",
         ),
         ScriptPreset(
             label = "The Laws 7/48",
@@ -279,6 +392,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             preferredPersona = VoicePersona.DEEP_CINEMATIC_MALE,
             showCaptions = false,
             enableAmbientMusic = true,
+            videoCategory = VideoCategory.DOCUMENTARY,
             script = "ভাবো এটা কেমন হবে যে কাজ অন্য মানুষ করবে, নাম টাকা পাওয়ার সবকিছুই তোমার হবে। এটাই হলো ল নাম্বার সেভেন। তুমি একটু লক্ষ্য করলেই দেখতে পারবে, একা মানুষ কোনোদিনও জিনিয়াস হতে পারে না। জিনিয়াস তো সেই যে অন্যের স্কিল আর ট্যালেন্টকে নিজের করে ব্যবহার করতে জানে।",
         ),
         ScriptPreset(
@@ -286,6 +400,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             languageHint = VoiceLanguageOption.BENGALI_BD,
             style = VisualStyle.KINETIC_NEON,
             ratio = AspectRatioOption.PORTRAIT_9_16,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            videoCategory = VideoCategory.MOTION_GRAPHICS,
             script = "সফলতা একদিনে আসে না, কিন্তু প্রতিদিন ছোট ছোট পদক্ষেপে তৈরি হয়। আজ থেকেই শুরু করুন আপনার স্বপ্নের প্রজেক্ট। নতুন কিছু শিখুন, ভুল থেকে এগিয়ে যান, আর নিজের ওপর বিশ্বাস রাখুন। সময়ই একদিন আপনার পরিশ্রমের গল্প বলবে।",
         ),
         ScriptPreset(
@@ -293,14 +409,58 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             languageHint = VoiceLanguageOption.ENGLISH_US,
             style = VisualStyle.CYBER_WAVE,
             ratio = AspectRatioOption.PORTRAIT_9_16,
-            script = "Every great idea starts with a single sentence. Today, creators are turning raw scripts into kinetic stories in seconds. Dynamic motion graphics bring bold words to life, matched clips set the mood, and clear voiceover connects with every viewer.",
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            videoCategory = VideoCategory.MOTION_GRAPHICS,
+            script = "Every great idea starts with a single sentence. Today, 90% of creators turn raw scripts into animated stories in seconds. Dynamic motion graphics bring bold numbers to life, timeline flows explain every step, and clear voiceover connects with every viewer.",
         ),
     )
 
     fun setCreationMode(mode: CreationMode) {
         _creationMode.value = mode
+        if (mode == CreationMode.SCRIPT_TO_AI_STORY) {
+            _showCaptions.value = true
+            _visualSourceMode.value = VisualSourceMode.AI_ART
+            _useAiGeneratedVisuals.value = true
+            if (_visualStyle.value.isDarkFramed) {
+                _visualStyle.value = VisualStyle.EDITORIAL_LUXE
+            }
+        }
         if (_generationState.value is GenerationState.Error) {
             _generationState.value = GenerationState.Idle
+        }
+    }
+
+    fun setStoryImageEngine(engine: StoryImageEngine) {
+        _storyImageEngine.value = engine
+        if (_generationState.value is GenerationState.Error) {
+            _generationState.value = GenerationState.Idle
+        }
+    }
+
+    fun setVideoCategory(category: VideoCategory) {
+        _videoCategory.value = category
+        _visualStyle.value = category.defaultStyle
+        _visualSourceMode.value = category.defaultSource
+        _useAiGeneratedVisuals.value = category.defaultSource != VisualSourceMode.REAL_CLIPS
+        _showCaptions.value = category.defaultShowCaptions
+        if (category != VideoCategory.DOCUMENTARY && _voiceEngineSettings.value.is48LawsCinematicMode) {
+            _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
+                is48LawsCinematicMode = false,
+                dramaticDeliveryMode = false,
+            )
+        }
+        if (_activeCustomVoice.value == null) {
+            val suggestedPersona = when (category) {
+                VideoCategory.DOCUMENTARY -> VoicePersona.DEEP_CINEMATIC_MALE
+                VideoCategory.PSYCHOLOGY_REEL -> VoicePersona.DARK_MYSTERIOUS_MALE
+                VideoCategory.DARK_TIKTOK_EDIT -> VoicePersona.DARK_MYSTERIOUS_MALE
+                VideoCategory.MOTION_GRAPHICS -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
+                VideoCategory.ANIMATION -> VoicePersona.EMOTIONAL_STORYTELLING_MALE
+                VideoCategory.ANIMATION_3D -> VoicePersona.DEEP_CINEMATIC_MALE
+            }
+            _selectedVoicePersona.value = suggestedPersona
+            _speechRate.value = suggestedPersona.defaultRate
+            _speechPitch.value = suggestedPersona.defaultPitch
         }
     }
 
@@ -321,6 +481,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyPromptPreset(preset: PromptPreset) {
+        _videoCategory.value = preset.videoCategory
         _promptText.value = preset.prompt
         _voiceLanguage.value = preset.languageHint
         _voiceToneStyle.value = preset.tone
@@ -345,6 +506,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyPreset(preset: ScriptPreset) {
+        _videoCategory.value = preset.videoCategory
         _scriptText.value = preset.script
         _voiceLanguage.value = preset.languageHint
         _visualStyle.value = preset.style
@@ -369,12 +531,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setVisualStyle(style: VisualStyle) {
         _visualStyle.value = style
         if (style.isDarkFramed) {
-            _showCaptions.value = false
+            _showCaptions.value = (style == VisualStyle.TIKTOK_DARK_EDIT)
             _enableAmbientMusic.value = true
             _visualSourceMode.value = VisualSourceMode.AI_ART
             _useAiGeneratedVisuals.value = true
             if (_activeCustomVoice.value == null) {
-                val suggested = if (style == VisualStyle.DARK_BOX_EDITION) {
+                val suggested = if (style == VisualStyle.DARK_BOX_EDITION || style == VisualStyle.TIKTOK_DARK_EDIT) {
                     VoicePersona.DARK_MYSTERIOUS_MALE
                 } else {
                     VoicePersona.DEEP_CINEMATIC_MALE
@@ -781,7 +943,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
-        return GenerationState.Error(rawMsg)
+        val lower = rawMsg.lowercase()
+        val friendlyMsg = when {
+            "no credits" in lower || "credits remaining" in lower || "insufficient_quota" in lower || "billing" in lower ->
+                "OpenAI account-e credits sesh (platform.openai.com/settings/organization/billing). Credits add korun, athoba 'Built-in AI' select korun."
+            "overloaded" in lower || "high demand" in lower || "503" in lower || "429" in lower ->
+                "AI server ekhon busy ase (overloaded). Kichu second por abar 'Generate' e tap korun."
+            "something unexpected" in lower || "internal error" in lower ->
+                "Temporary AI server glitch hoyeche. Doya kore abar 'Generate' e tap korun."
+            "timed out" in lower || "deadline" in lower ->
+                "AI response time out hoyeche. Internet check kore abar try korun."
+            else -> rawMsg
+        }
+        return GenerationState.Error(friendlyMsg)
     }
 
     private fun audioMimeForExtension(ext: String): String = when (ext.lowercase()) {
@@ -850,6 +1024,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         aspectRatio: AspectRatioOption,
         visualSource: VisualSourceMode,
         excludeUrls: MutableSet<String>,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     ): SceneItem {
         // Pure Motion / No-Clips mode: instant kinetic dark cinema graphics synced to voiceover
         if (visualSource == VisualSourceMode.MOTION_ONLY) {
@@ -858,7 +1033,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 clipThumbnailUrl = null,
                 clipIsVideo = false,
                 recommendedVisualType = SceneVisualType.AI_ART,
-                visualReason = "Pure animated motion graphics (no clips)",
+                visualReason = if (videoCategory == VideoCategory.ANIMATION_3D) {
+                    "Real-time procedural 3D animation (no clips)"
+                } else {
+                    "Pure animated motion graphics (no clips)"
+                },
             )
         }
 
@@ -878,6 +1057,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         aspectRatio = aspectRatio,
                         visualStyle = visualStyle,
                         beatRole = scene.beatRole,
+                        videoCategory = videoCategory,
                     )
                 }.getOrNull()
                 if (bmp != null) {
@@ -914,6 +1094,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         aspectRatio = aspectRatio,
                         visualStyle = visualStyle,
                         beatRole = scene.beatRole,
+                        videoCategory = videoCategory,
                     )
                 }.getOrNull()
                 if (bmp != null) {
@@ -934,6 +1115,265 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         when (_creationMode.value) {
             CreationMode.SCRIPT_TO_MOTION -> generateVideoProject()
             CreationMode.PROMPT_TO_VOICE_CLIPS -> generateFromPromptVoiceAndClips()
+            CreationMode.SCRIPT_TO_AI_STORY -> generateScriptToAiStory()
+        }
+    }
+
+    /**
+     * Dedicated 4-step pipeline requested for AI Story videos:
+     * 1) Split the user's script into sequential scenes.
+     * 2) Generate ALL scene images FIRST (ChatGPT / OpenAI or Built-in AI).
+     * 3) After ALL images are generated, synthesize voiceover from the script.
+     * 4) Sync every image strictly to spoken voice duration with live karaoke lyrics ON.
+     */
+    private fun generateScriptToAiStory() {
+        val rawScript = _scriptText.value.trim()
+        if (rawScript.length < 10) {
+            _generationState.value = GenerationState.Error("Please enter a script with at least a couple of sentences.")
+            return
+        }
+
+        verifyFirebaseReady()?.let { configError ->
+            _generationState.value = GenerationState.Error(configError)
+            return
+        }
+
+        val chosenEngine = _storyImageEngine.value
+        if (chosenEngine == StoryImageEngine.CHATGPT_OPENAI && !openAiImageService.isConfigured()) {
+            _generationState.value = GenerationState.Error(
+                "ChatGPT Image API key (OPENAI_API_KEY) ekhono set kora nei. AI Studio Secrets panel-e OPENAI_API_KEY add korun, athoba upore 'Built-in AI' select korun."
+            )
+            return
+        }
+
+        val chosenRatio = _aspectRatio.value
+        val chosenStyle = if (_visualStyle.value.isDarkFramed) VisualStyle.EDITORIAL_LUXE else _visualStyle.value
+        val chosenAmbient = _enableAmbientMusic.value
+        val chosenVoice = _voiceLanguage.value
+        val chosenRate = _speechRate.value
+        val chosenPitch = _speechPitch.value
+        val chosenEngineSettings = _voiceEngineSettings.value
+        val customVoice = _activeCustomVoice.value
+        val activeMode = _customVoiceMode.value
+        val useDirectNarration = customVoice != null &&
+            activeMode == CustomVoiceMode.DIRECT_NARRATION &&
+            File(customVoice.audioPath).exists()
+        val activePersona = if (customVoice?.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+            customVoice.matchedPersona
+        } else {
+            _selectedVoicePersona.value
+        }
+        val styleDirection = if (customVoice?.mode == CustomVoiceMode.MATCH_VOICE_STYLE) {
+            customVoice.stylePromptHint
+        } else {
+            activePersona.stylePromptHint
+        }
+
+        viewModelScope.launch {
+            try {
+                // Step 1: Split script into meaningful sequential scenes
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 1,
+                    totalSteps = 4,
+                    label = "Step 1: Splitting your script into scenes…",
+                    progress = 0.12f,
+                )
+
+                val plan = storyboardGenerator.generateStoryboard(
+                    script = rawScript,
+                    aspectRatio = chosenRatio,
+                    visualStyle = chosenStyle,
+                    voiceLanguage = chosenVoice,
+                    videoCategory = VideoCategory.DOCUMENTARY,
+                )
+
+                val projectId = UUID.randomUUID().toString()
+
+                // Step 2: Generate ALL scene images FIRST (before voice synthesis!)
+                var useBuiltInFallback = false
+                val scenesWithImages = mutableListOf<SceneItem>()
+                for ((idx, scene) in plan.scenes.withIndex()) {
+                    val activeEngineLabel = when {
+                        useBuiltInFallback -> "Built-in AI (OpenAI credits empty)"
+                        chosenEngine == StoryImageEngine.CHATGPT_OPENAI -> "ChatGPT"
+                        else -> "Built-in AI"
+                    }
+                    val pct = 0.18f + 0.42f * ((idx + 1).toFloat() / plan.scenes.size)
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 2,
+                        totalSteps = 4,
+                        label = "Step 2: Generating image ${idx + 1}/${plan.scenes.size} with $activeEngineLabel…",
+                        progress = pct,
+                    )
+
+                    var bitmap: android.graphics.Bitmap? = null
+                    var usedLabel = if (chosenEngine == StoryImageEngine.CHATGPT_OPENAI) "ChatGPT" else "Built-in AI"
+
+                    if (chosenEngine == StoryImageEngine.CHATGPT_OPENAI && !useBuiltInFallback) {
+                        try {
+                            bitmap = openAiImageService.generateSceneImage(
+                                prompt = scene.aiImagePrompt,
+                                aspectRatio = chosenRatio,
+                                visualStyle = chosenStyle,
+                                beatRole = scene.beatRole,
+                            )
+                        } catch (billing: com.example.data.ai.OpenAiBillingException) {
+                            Log.w("StudioViewModel", "OpenAI credits exhausted, falling back to Built-in AI: ${billing.message}")
+                            useBuiltInFallback = true
+                            usedLabel = "Built-in AI (OpenAI credits exhausted)"
+                            _generationState.value = GenerationState.Processing(
+                                stepIndex = 2,
+                                totalSteps = 4,
+                                label = "OpenAI credits sesh — Built-in AI diye image ${idx + 1}/${plan.scenes.size} banano hocche…",
+                                progress = pct,
+                            )
+                        }
+                    }
+
+                    if (bitmap == null && (chosenEngine == StoryImageEngine.BUILTIN_AI || useBuiltInFallback)) {
+                        usedLabel = if (useBuiltInFallback) {
+                            "Built-in AI (OpenAI credits exhausted)"
+                        } else {
+                            "Built-in AI"
+                        }
+                        repeat(2) {
+                            if (bitmap == null) {
+                                bitmap = runCatching {
+                                    storyboardGenerator.generateSceneArtwork(
+                                        prompt = scene.aiImagePrompt,
+                                        aspectRatio = chosenRatio,
+                                        visualStyle = chosenStyle,
+                                        beatRole = scene.beatRole,
+                                        videoCategory = VideoCategory.DOCUMENTARY,
+                                    )
+                                }.getOrNull()
+                            }
+                        }
+                    }
+
+                    val finalBitmap = bitmap
+                    if (finalBitmap != null) {
+                        val savedFile = clipMatcherService.saveBitmapToSceneClip(projectId, scene.id, finalBitmap)
+                        scenesWithImages.add(
+                            scene.copy(
+                                clipLocalPath = savedFile.absolutePath,
+                                clipIsVideo = false,
+                                recommendedVisualType = SceneVisualType.AI_ART,
+                                visualReason = "Generated via $usedLabel (Step ${idx + 1})",
+                            )
+                        )
+                    } else {
+                        scenesWithImages.add(
+                            scene.copy(
+                                recommendedVisualType = SceneVisualType.AI_ART,
+                                visualReason = "Animated backdrop (image unavailable)",
+                            )
+                        )
+                    }
+                }
+
+                // Step 3: ONLY AFTER all images are ready, generate voiceover from script
+                val finalScenes = if (useDirectNarration && customVoice != null) {
+                    val customDurationMs = withContext(Dispatchers.IO) {
+                        VoiceoverSynthesizer.readAudioDurationMs(File(customVoice.audioPath))
+                            .coerceAtLeast(scenesWithImages.size * 3000L)
+                    }
+                    _generationState.value = GenerationState.Processing(
+                        stepIndex = 3,
+                        totalSteps = 4,
+                        label = "Step 3: Syncing images to your recorded voice…",
+                        progress = 0.80f,
+                    )
+                    distributeDurationAcrossScenes(scenesWithImages, customDurationMs)
+                } else {
+                    mutableListOf<SceneItem>().apply {
+                        for ((idx, scene) in scenesWithImages.withIndex()) {
+                            val pct = 0.62f + 0.28f * ((idx + 1).toFloat() / scenesWithImages.size)
+                            _generationState.value = GenerationState.Processing(
+                                stepIndex = 3,
+                                totalSteps = 4,
+                                label = "Step 3: Creating voice ${idx + 1}/${scenesWithImages.size} (${activePersona.displayName})…",
+                                progress = pct,
+                            )
+                            val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                                projectId = projectId,
+                                sceneId = scene.id,
+                                text = scene.narrationText,
+                                localeTag = plan.detectedLocaleTag,
+                                speechRate = chosenRate,
+                                speechPitch = chosenPitch,
+                                fallbackDurationMs = scene.durationMs,
+                                persona = activePersona,
+                                styleDirection = styleDirection,
+                                emotion = scene.narrationEmotion,
+                                engineSettings = chosenEngineSettings,
+                            )
+                            add(
+                                scene.copy(
+                                    voiceoverWavPath = audio.wavFile?.absolutePath,
+                                    durationMs = audio.durationMs,
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Step 4: Sync timeline & enable live karaoke lyrics automatically
+                _generationState.value = GenerationState.Processing(
+                    stepIndex = 4,
+                    totalSteps = 4,
+                    label = "Step 4: Syncing video with voice & live lyrics…",
+                    progress = 0.96f,
+                )
+
+                val (qcScenes, qcSummary) = StoryboardGenerator.runQualityControl(
+                    scenes = finalScenes,
+                    isPower48Theme = false,
+                )
+
+                val project = VideoProject(
+                    id = projectId,
+                    title = plan.title,
+                    headerSubtitle = plan.headerSubtitle,
+                    script = rawScript,
+                    creationMode = CreationMode.SCRIPT_TO_AI_STORY,
+                    videoCategory = VideoCategory.DOCUMENTARY,
+                    aspectRatio = chosenRatio,
+                    visualStyle = chosenStyle,
+                    voiceLanguage = chosenVoice,
+                    voicePersona = activePersona,
+                    speechRate = chosenRate,
+                    speechPitch = chosenPitch,
+                    voiceVolume = chosenEngineSettings.voiceVolume,
+                    detectedLocaleTag = plan.detectedLocaleTag,
+                    customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
+                    customVoiceMode = activeMode,
+                    showCaptions = true, // Live karaoke lyrics always ON for AI Story videos
+                    enableAmbientMusic = chosenAmbient,
+                    directorNotes = "AI Story (${
+                        when {
+                            useBuiltInFallback -> "Built-in AI fallback — OpenAI credits empty"
+                            chosenEngine == StoryImageEngine.CHATGPT_OPENAI -> "ChatGPT"
+                            else -> "Built-in AI"
+                        }
+                    }): ${plan.directorNotes}",
+                    isPower48Theme = false,
+                    qcSummary = qcSummary,
+                    scenes = qcScenes,
+                )
+                repository.saveProject(project)
+                _generationState.value = GenerationState.Ready(projectId)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI Story generation timed out", e)
+                _generationState.value = GenerationState.Error(
+                    "AI Story generation time out hoyeche. Internet check kore abar try korun."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed AI Story pipeline", e)
+                _generationState.value = buildGenerationError(e, "Failed to generate AI Story video.")
+            }
         }
     }
 
@@ -949,6 +1389,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val chosenCategory = _videoCategory.value
         val chosenRatio = _aspectRatio.value
         val chosenStyle = _visualStyle.value
         val chosenVisualSource = _visualSourceMode.value
@@ -997,6 +1438,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     aspectRatio = chosenRatio,
                     visualStyle = chosenStyle,
                     voiceLanguage = chosenVoice,
+                    videoCategory = chosenCategory,
                 )
 
                 val projectId = UUID.randomUUID().toString()
@@ -1029,8 +1471,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                 label = "Voicing segment ${idx + 1} of ${plan.scenes.size} (${activePersona.displayName})…",
                                 progress = pct,
                             )
+                            val isPower48Allowed = chosenCategory == VideoCategory.DOCUMENTARY && plan.isPower48Theme
                             val effectiveEngine = chosenEngineSettings.copy(
-                                is48LawsCinematicMode = chosenEngineSettings.is48LawsCinematicMode || plan.isPower48Theme,
+                                is48LawsCinematicMode = chosenEngineSettings.is48LawsCinematicMode || isPower48Allowed,
                             )
                             val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
                                 projectId = projectId,
@@ -1097,6 +1540,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             aspectRatio = chosenRatio,
                             visualSource = effectiveSource,
                             excludeUrls = usedClipUrls,
+                            videoCategory = chosenCategory,
                         )
                     )
                 }
@@ -1113,12 +1557,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     isPower48Theme = plan.isPower48Theme,
                 )
 
+                val isPower48Final = (chosenCategory == VideoCategory.DOCUMENTARY && plan.isPower48Theme) ||
+                    chosenEngineSettings.is48LawsCinematicMode
                 val project = VideoProject(
                     id = projectId,
                     title = plan.title,
                     headerSubtitle = plan.headerSubtitle,
                     script = plan.assembledScript,
                     creationMode = CreationMode.PROMPT_TO_VOICE_CLIPS,
+                    videoCategory = chosenCategory,
                     aspectRatio = chosenRatio,
                     visualStyle = effectiveStyle,
                     voiceLanguage = chosenVoice,
@@ -1130,9 +1577,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
                     showCaptions = chosenShowCaptions,
-                    enableAmbientMusic = chosenAmbient || plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    enableAmbientMusic = chosenAmbient || isPower48Final,
                     directorNotes = plan.directorNotes,
-                    isPower48Theme = plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    isPower48Theme = isPower48Final,
                     qcSummary = qcSummary,
                     scenes = qcScenes,
                 )
@@ -1164,6 +1611,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val chosenCategory = _videoCategory.value
         val chosenRatio = _aspectRatio.value
         val chosenStyle = _visualStyle.value
         val chosenVisualSource = _visualSourceMode.value
@@ -1204,6 +1652,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     aspectRatio = chosenRatio,
                     visualStyle = chosenStyle,
                     voiceLanguage = chosenVoice,
+                    videoCategory = chosenCategory,
                 )
 
                 val projectId = UUID.randomUUID().toString()
@@ -1251,6 +1700,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             aspectRatio = chosenRatio,
                             visualSource = effectiveSource,
                             excludeUrls = usedClipUrls,
+                            videoCategory = chosenCategory,
                         )
                     )
                 }
@@ -1275,8 +1725,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         progress = 0.78f,
                     )
                     mutableListOf<SceneItem>().apply {
+                        val isPower48Allowed = chosenCategory == VideoCategory.DOCUMENTARY && plan.isPower48Theme
                         val effectiveEngine = chosenEngineSettings.copy(
-                            is48LawsCinematicMode = chosenEngineSettings.is48LawsCinematicMode || plan.isPower48Theme,
+                            is48LawsCinematicMode = chosenEngineSettings.is48LawsCinematicMode || isPower48Allowed,
                         )
                         for (scene in enrichedWithClips) {
                             val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
@@ -1314,12 +1765,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     isPower48Theme = plan.isPower48Theme,
                 )
 
+                val isPower48Final = (chosenCategory == VideoCategory.DOCUMENTARY && plan.isPower48Theme) ||
+                    chosenEngineSettings.is48LawsCinematicMode
                 val project = VideoProject(
                     id = projectId,
                     title = plan.title,
                     headerSubtitle = plan.headerSubtitle,
                     script = rawScript,
                     creationMode = CreationMode.SCRIPT_TO_MOTION,
+                    videoCategory = chosenCategory,
                     aspectRatio = chosenRatio,
                     visualStyle = effectiveStyle,
                     voiceLanguage = chosenVoice,
@@ -1331,9 +1785,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
                     showCaptions = chosenShowCaptions,
-                    enableAmbientMusic = chosenAmbient || plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    enableAmbientMusic = chosenAmbient || isPower48Final,
                     directorNotes = plan.directorNotes,
-                    isPower48Theme = plan.isPower48Theme || chosenEngineSettings.is48LawsCinematicMode,
+                    isPower48Theme = isPower48Final,
                     qcSummary = qcSummary,
                     scenes = qcScenes,
                 )
@@ -1533,6 +1987,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     visualStyle = project.visualStyle,
                     aspectRatio = project.aspectRatio,
                     visualSource = VisualSourceMode.SMART_MIX,
+                    videoCategory = project.videoCategory,
                     excludeUrls = otherUrls,
                 ).copy(userPickedUri = null)
                 val updatedProject = project.copy(
@@ -1565,6 +2020,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     aspectRatio = project.aspectRatio,
                     visualStyle = project.visualStyle,
                     beatRole = scene.beatRole,
+                    videoCategory = project.videoCategory,
                 )
                 val file = clipMatcherService.saveBitmapToSceneClip(project.id, sceneId, bitmap)
                 val updatedProject = project.copy(
