@@ -119,6 +119,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _vaultFeedbackMessage = MutableStateFlow<String?>(null)
     val vaultFeedbackMessage: StateFlow<String?> = _vaultFeedbackMessage.asStateFlow()
 
+    private val _vaultDebugToken = MutableStateFlow<String?>(null)
+    val vaultDebugToken: StateFlow<String?> = _vaultDebugToken.asStateFlow()
+
     val isOpenAiKeyConfigured: Boolean
         get() = openAiImageService.isConfigured()
 
@@ -2270,6 +2273,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearVaultFeedback() {
         _vaultFeedbackMessage.value = null
+        _vaultDebugToken.value = null
+    }
+
+    private fun isLikelyAppCheckError(msg: String?): Boolean {
+        val m = msg.orEmpty()
+        return m.contains("App Check", ignoreCase = true) ||
+            m.contains("token is invalid", ignoreCase = true) ||
+            m.contains("403", ignoreCase = true)
     }
 
     fun importGalleryPhotosToVault(uris: List<Uri>) {
@@ -2277,25 +2288,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _isImportingVaultPhotos.value = true
             _vaultFeedbackMessage.value = null
+            _vaultDebugToken.value = null
             var importedCount = 0
             var analyzedCount = 0
             var firstError: String? = null
+            var authBlocked = false
             try {
-                for (uri in uris) {
+                for ((idx, uri) in uris.withIndex()) {
+                    _vaultFeedbackMessage.value = "Saving & AI-tagging photo ${idx + 1}/${uris.size}…"
                     val photo = photoVaultRepository.importFromUri(uri) ?: continue
                     importedCount++
-                    val ok = runCatching { analyzeVaultPhotoInternal(photo) }
-                        .onFailure { err ->
-                            if (err is CancellationException) throw err
-                            if (firstError == null) firstError = err.localizedMessage ?: "AI tagging failed."
+                    if (authBlocked) continue
+                    val err = analyzeVaultPhotoInternal(photo)
+                    if (err == null) {
+                        analyzedCount++
+                    } else {
+                        if (firstError == null) firstError = err
+                        if (isLikelyAppCheckError(err)) {
+                            _vaultDebugToken.value = readDebugAppCheckToken(getApplication())
+                            authBlocked = true
                         }
-                        .getOrDefault(false)
-                    if (ok) analyzedCount++
+                    }
+                    if (idx < uris.lastIndex) kotlinx.coroutines.delay(400L)
                 }
                 _vaultFeedbackMessage.value = when {
                     importedCount == 0 -> "Could not read selected images."
                     analyzedCount == importedCount -> "$importedCount photo(s) saved & AI-tagged!"
-                    firstError != null -> "Saved $importedCount photo(s). AI tagged $analyzedCount. Note: $firstError"
+                    authBlocked -> "App Check blocked AI tagging. Copy the Debug Token below & add it in Firebase Console → App Check."
+                    firstError != null -> "Saved $importedCount photo(s) ($analyzedCount AI-tagged). Error: ${firstError.take(140)}"
                     else -> "Saved $importedCount photo(s) ($analyzedCount AI-tagged)."
                 }
             } catch (e: CancellationException) {
@@ -2308,36 +2328,63 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun retryAnalyzeVaultPhoto(photoId: String) {
         viewModelScope.launch {
+            _vaultDebugToken.value = null
             val photo = photoVaultRepository.getPhoto(photoId) ?: return@launch
             photoVaultRepository.savePhoto(
                 photo.copy(analysisStatus = PhotoAnalysisStatus.ANALYZING, errorMessage = null)
             )
-            try {
-                val ok = analyzeVaultPhotoInternal(photo)
-                _vaultFeedbackMessage.value = if (ok) "Updated AI tags for \"${photo.title}\"." else "Retry failed."
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _vaultFeedbackMessage.value = e.localizedMessage ?: "AI tagging failed."
+            val err = analyzeVaultPhotoInternal(photo)
+            if (err == null) {
+                _vaultFeedbackMessage.value = "Updated AI tags for \"${photo.title}\"."
+            } else {
+                if (isLikelyAppCheckError(err)) {
+                    _vaultDebugToken.value = readDebugAppCheckToken(getApplication())
+                }
+                _vaultFeedbackMessage.value = "AI tag failed: ${err.take(160)}"
             }
         }
     }
 
     fun retryAllFailedVaultPhotos() {
+        if (_isImportingVaultPhotos.value) return
         viewModelScope.launch {
             val failed = photoVaultRepository.getAllPhotos().filter { it.analysisStatus == PhotoAnalysisStatus.FAILED }
             if (failed.isEmpty()) return@launch
+            _isImportingVaultPhotos.value = true
+            _vaultDebugToken.value = null
             var fixed = 0
-            for (photo in failed) {
-                photoVaultRepository.savePhoto(
-                    photo.copy(analysisStatus = PhotoAnalysisStatus.ANALYZING, errorMessage = null)
-                )
-                val ok = runCatching { analyzeVaultPhotoInternal(photo) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrDefault(false)
-                if (ok) fixed++
+            var firstError: String? = null
+            var authBlocked = false
+            try {
+                for ((idx, photo) in failed.withIndex()) {
+                    _vaultFeedbackMessage.value = "Retrying AI tag ${idx + 1}/${failed.size}…"
+                    photoVaultRepository.savePhoto(
+                        photo.copy(analysisStatus = PhotoAnalysisStatus.ANALYZING, errorMessage = null)
+                    )
+                    val err = analyzeVaultPhotoInternal(photo)
+                    if (err == null) {
+                        fixed++
+                    } else {
+                        if (firstError == null) firstError = err
+                        if (isLikelyAppCheckError(err)) {
+                            _vaultDebugToken.value = readDebugAppCheckToken(getApplication())
+                            authBlocked = true
+                            break
+                        }
+                    }
+                    if (idx < failed.lastIndex) kotlinx.coroutines.delay(450L)
+                }
+                _vaultFeedbackMessage.value = when {
+                    authBlocked -> "App Check blocked AI tagging (403). Copy the Debug Token below & add it in Firebase Console → App Check."
+                    fixed == failed.size -> "All ${failed.size} photo(s) AI-tagged successfully!"
+                    firstError != null -> "Re-analyzed $fixed/${failed.size} photo(s). Error: ${firstError.take(140)}"
+                    else -> "Re-analyzed $fixed/${failed.size} photo(s)."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isImportingVaultPhotos.value = false
             }
-            _vaultFeedbackMessage.value = "Re-analyzed $fixed/${failed.size} photo(s)."
         }
     }
 
@@ -2365,16 +2412,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun analyzeVaultPhotoInternal(photo: VaultPhoto): Boolean {
+    private suspend fun analyzeVaultPhotoInternal(photo: VaultPhoto): String? {
         val bmp = photoVaultRepository.loadAnalysisBitmap(photo)
         if (bmp == null) {
+            val msg = "Could not open image file."
             photoVaultRepository.savePhoto(
                 photo.copy(
                     analysisStatus = PhotoAnalysisStatus.FAILED,
-                    errorMessage = "Could not open image file.",
+                    errorMessage = msg,
                 )
             )
-            return false
+            return msg
         }
         return try {
             val analysis = photoVaultAiService.analyzePhoto(bmp)
@@ -2388,20 +2436,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = null,
                 )
             )
-            true
+            null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed AI analysis for vault photo ${photo.id}", e)
+            val errMsg = (e.localizedMessage ?: e.message ?: "AI tagging failed.").trim()
             photoVaultRepository.savePhoto(
                 photo.copy(
                     title = photo.title.takeIf { it != "New Photo" } ?: "Saved Photo",
                     caption = "Tap Retry AI Tag to analyze automatically.",
                     analysisStatus = PhotoAnalysisStatus.FAILED,
-                    errorMessage = e.localizedMessage ?: "AI tagging failed.",
+                    errorMessage = errMsg,
                 )
             )
-            false
+            errMsg
         } finally {
             if (!bmp.isRecycled) bmp.recycle()
         }

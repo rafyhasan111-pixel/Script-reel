@@ -36,6 +36,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
@@ -64,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +92,8 @@ fun PhotosVaultScreen(
     val photos by viewModel.vaultPhotos.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImportingVaultPhotos.collectAsStateWithLifecycle()
     val feedback by viewModel.vaultFeedbackMessage.collectAsStateWithLifecycle()
+    val debugToken by viewModel.vaultDebugToken.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var selectedPhoto by remember { mutableStateOf<VaultPhoto?>(null) }
 
@@ -236,21 +244,29 @@ fun PhotosVaultScreen(
                                     Surface(
                                         color = MaterialTheme.colorScheme.errorContainer,
                                         shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.clickable { viewModel.retryAllFailedVaultPhotos() },
+                                        modifier = Modifier.clickable(enabled = !isImporting) { viewModel.retryAllFailedVaultPhotos() },
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Refresh,
-                                                contentDescription = "Retry failed AI tagging",
-                                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.size(14.dp),
-                                            )
+                                            if (isImporting) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 1.5.dp,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = "Retry failed AI tagging",
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
                                             Text(
-                                                text = "$failedCount Retry AI",
+                                                text = if (isImporting) "Retrying…" else "$failedCount Retry AI",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                             )
@@ -262,30 +278,57 @@ fun PhotosVaultScreen(
 
                         AnimatedVisibility(visible = !feedback.isNullOrBlank()) {
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (!debugToken.isNullOrBlank()) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        text = feedback.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(
-                                        onClick = { viewModel.clearVaultFeedback() },
-                                        modifier = Modifier.testTag("dismiss_vault_feedback"),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Dismiss message",
-                                            modifier = Modifier.size(18.dp),
+                                        Text(
+                                            text = feedback.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
                                         )
+                                        IconButton(
+                                            onClick = { viewModel.clearVaultFeedback() },
+                                            modifier = Modifier.testTag("dismiss_vault_feedback"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Dismiss message",
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                    if (!debugToken.isNullOrBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("App Check Debug Token", debugToken))
+                                                Toast.makeText(context, "Debug token copied!", Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.height(48.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Copy App Check Token", maxLines = 1)
+                                        }
                                     }
                                 }
                             }
@@ -518,6 +561,15 @@ private fun VaultPhotoGridCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Retry AI Tag", maxLines = 1)
+                    }
+                    if (!photo.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = photo.errorMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 } else if (photo.tags.isNotEmpty()) {
                     FlowRow(

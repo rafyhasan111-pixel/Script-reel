@@ -8,6 +8,7 @@ import com.example.data.model.VaultPhoto
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
@@ -16,6 +17,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -109,7 +111,7 @@ class PhotoVaultAiService {
     private fun analysisConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = photoAnalysisSchema
-        maxOutputTokens = 2048
+        maxOutputTokens = 4096
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
@@ -120,17 +122,18 @@ class PhotoVaultAiService {
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
+    // Fast lightweight tagging leads with gemini-3.5-flash-lite (MINIMAL) to avoid burst latency/timeouts
     private val primaryAnalysisModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = analysisConfig(ThinkingLevel.LOW),
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = analysisConfig(ThinkingLevel.MINIMAL),
         )
     }
 
     private val fallbackAnalysisModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = analysisConfig(ThinkingLevel.MINIMAL),
+            modelName = "gemini-4-hydrogen",
+            generationConfig = analysisConfig(ThinkingLevel.LOW),
         )
     }
 
@@ -228,25 +231,59 @@ class PhotoVaultAiService {
 
     /** Analyzes a single uploaded Gallery photo with Gemini Vision to generate searchable metadata. */
     suspend fun analyzePhoto(bitmap: Bitmap): VaultPhotoAnalysis {
-        val prompt = content {
-            image(bitmap)
-            text(
-                "Analyze this photo carefully for a video editing media vault. " +
-                    "Return a short descriptive title, a clear 1-sentence caption of what is actually visible, " +
-                    "8-14 searchable English tags (subjects, setting, mood, colors, storytelling concepts), and a single dominant mood word. " +
-                    "Base every detail strictly on what appears in the image."
-            )
+        val jpegBytes = ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            out.toByteArray()
+        }
+        val promptText = "Analyze this photo carefully for a video editing media vault. " +
+            "Return a short descriptive title, a clear 1-sentence caption of what is actually visible, " +
+            "8-14 searchable English tags (subjects, setting, mood, colors, storytelling concepts), and a single dominant mood word. " +
+            "Base every detail strictly on what appears in the image."
+
+        val jpegPrompt = content {
+            inlineData(jpegBytes, "image/jpeg")
+            text(promptText)
         }
 
-        val jsonText = runWithFallback(primaryAnalysisModel, fallbackAnalysisModel) { model ->
-            val sb = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                sb.append(chunk.text.orEmpty())
+        val jsonText = try {
+            runWithFallback(primaryAnalysisModel, fallbackAnalysisModel) { model ->
+                val sb = StringBuilder()
+                model.generateContentStream(jpegPrompt).collect { chunk ->
+                    sb.append(chunk.text.orEmpty())
+                }
+                val result = sb.toString().trim()
+                if (result.isBlank()) {
+                    throw IllegalStateException("AI returned an empty analysis for this photo.")
+                }
+                JSONObject(result)
+                result
             }
-            sb.toString()
-        }
-        if (jsonText.isBlank()) {
-            throw IllegalStateException("AI returned an empty analysis for this photo.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isNonRetryableAuthError(e)) throw e
+            Log.w(TAG, "Structured photo analysis failed; trying schema-free JSON rescue", e)
+            delay(1_000L)
+            val rescuePrompt = content {
+                inlineData(jpegBytes, "image/jpeg")
+                text(
+                    promptText +
+                        "\nReturn ONLY valid JSON: {\"title\":\"...\",\"caption\":\"...\",\"tags\":[\"...\"],\"mood\":\"dark|calm|happy|dramatic|inspiring|sad|professional|romantic|mysterious|energetic\"}"
+                )
+            }
+            val raw = withTimeout(FALLBACK_TIMEOUT_MS) {
+                val sb = StringBuilder()
+                rescueMatchModel.generateContentStream(rescuePrompt).collect { chunk ->
+                    sb.append(chunk.text.orEmpty())
+                }
+                sb.toString().trim()
+            }
+            val startIdx = raw.indexOf('{')
+            val endIdx = raw.lastIndexOf('}')
+            val candidate = if (startIdx >= 0 && endIdx > startIdx) raw.substring(startIdx, endIdx + 1) else raw
+            if (candidate.isBlank()) throw e
+            JSONObject(candidate)
+            candidate
         }
 
         val obj = JSONObject(jsonText)
@@ -259,6 +296,11 @@ class PhotoVaultAiService {
                 for (i in 0 until tagsArray.length()) {
                     val tag = tagsArray.optString(i).trim().lowercase()
                     if (tag.isNotBlank() && tag !in this) add(tag)
+                }
+            } else {
+                val rawCsv = obj.optString("tags", "")
+                rawCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.forEach { tag ->
+                    if (tag !in this) add(tag)
                 }
             }
         }
