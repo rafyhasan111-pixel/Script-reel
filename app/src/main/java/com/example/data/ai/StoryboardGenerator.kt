@@ -464,6 +464,10 @@ class StoryboardGenerator {
                     appendLine("Direct this script into a high-retention dark psychology reel with $targetSceneCount rapid visual cuts covering EVERY sentence without dropping or altering meaning.")
                 VideoCategory.DARK_TIKTOK_EDIT ->
                     appendLine("Direct this script into a viral TikTok/Reels DARK PSYCHOLOGY EDIT with $targetSceneCount fast, moody visual cuts (2 to 3.5 seconds each!) covering EVERY sentence. Match the vibe of dark atmospheric anime/cinema psychology edits: glowing red eyes in shadow, lone figure under dark blue moonlight, red glowing clock silhouette, surreal floating eyes in dark water, dark mirror reflection, shadow figure in crimson corridor, crowd of red-blindfolded silhouettes with one figure breaking free.")
+                VideoCategory.VECTOR_NOIR_LAWS ->
+                    appendLine("Direct this script into a sleek minimalist NOIR LAWS VECTOR REEL (like The 48 Laws of Power motion-graphic reels) with $targetSceneCount dramatic animated vector scenes. Give each beat a crisp English uppercase header in motionHeadline (e.g. 'LAW 1: NEVER OUTSHINE', 'LAW 3: CONCEAL INTENTIONS', 'LAW 33: FIND WEAKNESS') and keep narrationText punchy and suspenseful.")
+                VideoCategory.WARM_EXPLAINER_REEL ->
+                    appendLine("Direct this script into a warm amber VECTOR EXPLAINER REEL with $targetSceneCount structured beats. Start with a bold hook, label each point clearly ('নাম্বার ১', 'নাম্বার ২', 'নাম্বার ৩' or short 2-3 word headline), and end with a memorable question CTA.")
                 VideoCategory.DOCUMENTARY ->
                     if (effectiveStyle.isDarkFramed) {
                         appendLine("Direct this script into a high-retention cinematic dark documentary with $targetSceneCount meaning-matched visual cuts covering EVERY sentence without dropping or altering meaning:")
@@ -572,7 +576,7 @@ class StoryboardGenerator {
             appendLine()
             appendLine("Task:")
             if (isAutoLength) {
-                appendLine("1. Write a complete, gripping, natural voiceover script in a ${toneStyle.instruction} style. Let the topic naturally decide the exact script length (no artificial padding or abrupt cutting — typically 40s to 110s when spoken).")
+                appendLine("1. Write a complete, gripping, natural voiceover script in a ${toneStyle.instruction} style whose length STRICTLY FOLLOWS the scope of the prompt (a short tip or single trick -> ~30-45s; 3 points/traits -> ~45-65s; 5 laws/deep topic -> ~75-120s; broad story/documentary -> ~2-3 min). Never pad artificially or cut off points mentioned in the prompt.")
             } else {
                 appendLine("1. Write an engaging, high-retention voiceover script lasting approximately $safeSeconds seconds (around $approxTotalWords words total) in a ${toneStyle.instruction} style.")
             }
@@ -609,6 +613,12 @@ class StoryboardGenerator {
                         appendLine("2. Write a gripping viral short-form Dark Psychology script: 1 hypnotic hook line opening with a bold promise, 3-4 sharp practical psychological tricks (eye contact, silence, low voice, mystery, mirroring, active listening), and a crisp closing follow/CTA line.")
                         appendLine("3. Cut into $sceneCount rapid moody visual beats (2.0 to 3.5 seconds per beat!). Every aiImagePrompt MUST describe a dark atmospheric anime/cinematic psychological visual (glowing red eyes in darkness, lone silhouette under dark blue moon, crimson glowing wall clock, dark mirror reflection, surreal floating eyes in dark water, shadow monster, figure walking into magenta/red corridor, red-blindfolded crowd with one white figure breaking away — strictly matching each spoken line, NO text, NO letters, NO watermarks).")
                         appendLine("4. Set transitionType to FADE_BLACK or ZOOM_PUNCH and cameraMovement to SLOW_ZOOM_IN, SLOW_ZOOM_OUT, or DOLLY_LEFT.")
+                    } else if (effectiveStyle == VisualStyle.VECTOR_NOIR_LAWS || videoCategory == VideoCategory.VECTOR_NOIR_LAWS) {
+                        appendLine("2. Format like a viral 48 Laws of Power animated vector reel: bold hook introducing the book/principle, separate beats for each numbered Law/Rule (with crisp uppercase English motionHeadline like 'LAW 1: NEVER OUTSHINE'), suspenseful psychological insight, and a clean follow CTA outro beat.")
+                        appendLine("3. Cut into $sceneCount crisp beats (3.5 to 5.5 seconds each) with narrationEmotion AUTHORITATIVE, MYSTERIOUS, or SERIOUS.")
+                    } else if (effectiveStyle == VisualStyle.WARM_EXPLAINER || videoCategory == VideoCategory.WARM_EXPLAINER_REEL) {
+                        appendLine("2. Format like a warm minimalist vector explainer reel: set headerSubtitle to a 1-word Bengali/English category pill (e.g. 'মনোবিজ্ঞান' or 'PSYCHOLOGY'), open with a punchy hook, structure points cleanly (Point 1 social/friendly, Point 2 keep working/focus, Point 3 patience/clock, etc.), and end with an engaging question CTA ('তুমি কি তাদের একজন?').")
+                        appendLine("3. Cut into $sceneCount crisp beats (3.5 to 5.5 seconds each) with clear energetic storytelling.")
                     } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
                         appendLine("2. projectTitle should be a short dramatic hook like 'The Laws - 7/48' or 'Power Rule - 1/5' (so the last number stands out in crimson red).")
                         appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a dramatic chiaroscuro dark cinema film still (no text, moody shadows, crimson rim light, intense visual storytelling).")
@@ -637,6 +647,284 @@ class StoryboardGenerator {
             forcedPower48 = auto48Laws,
             videoCategory = videoCategory,
         )
+    }
+
+    /**
+     * Detects explicit duration requests typed inside a prompt (Bengali or English digits),
+     * e.g., "2 মিনিটের ভিডিও", "৫ মিনিট", "45 seconds", "3 min". Returns null if unspecified.
+     */
+    fun inferRequestedDurationSeconds(prompt: String): Int? {
+        val normalized = prompt.lowercase()
+            .replace("০", "0").replace("১", "1").replace("২", "2")
+            .replace("৩", "3").replace("৪", "4").replace("৫", "5")
+            .replace("৬", "6").replace("৭", "7").replace("৮", "8").replace("৯", "9")
+
+        val minRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min\.?|মিনিটের|মিনিট|মিঃ)""")
+        minRegex.find(normalized)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { mins ->
+            return (mins * 60f).toInt().coerceIn(15, 600)
+        }
+        val secRegex = Regex("""(\d+)\s*(?:seconds?|secs?|sec\.?|সেকেন্ডের|সেকেন্ড)""")
+        secRegex.find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { secs ->
+            return secs.coerceIn(15, 600)
+        }
+        return null
+    }
+
+    /**
+     * Produces 4–10+ minute long videos reliably by splitting into balanced chapters
+     * and generating each chapter sequentially (avoiding single-call JSON truncation).
+     */
+    suspend fun generateLongVoiceDrivenStoryboard(
+        topicPrompt: String,
+        targetSeconds: Int,
+        toneStyle: VoiceToneStyle,
+        aspectRatio: AspectRatioOption,
+        visualStyle: VisualStyle,
+        voiceLanguage: VoiceLanguageOption,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
+        onChapterProgress: (chapterIndex: Int, totalChapters: Int, chapterTitle: String) -> Unit = { _, _, _ -> },
+    ): StoryboardPlan {
+        val safeTotal = targetSeconds.coerceIn(240, 600)
+        val chapterCount = when {
+            safeTotal <= 330 -> 3
+            safeTotal <= 480 -> 4
+            else -> 5
+        }
+        val baseSecPerChapter = safeTotal / chapterCount
+        val auto48Laws = videoCategory == VideoCategory.DOCUMENTARY && detectPower48Laws(topicPrompt)
+        val effectiveStyle = if (auto48Laws) VisualStyle.POWER_48_LAWS else visualStyle
+
+        val chapters = generateChapterOutline(
+            topicPrompt = topicPrompt,
+            chapterCount = chapterCount,
+            toneStyle = toneStyle,
+            voiceLanguage = voiceLanguage,
+        )
+
+        val allScenes = mutableListOf<SceneItem>()
+        val scriptParts = mutableListOf<String>()
+        var detectedLocale = if (voiceLanguage != VoiceLanguageOption.AUTO) voiceLanguage.localeTag else "en-US"
+        var projectTitle = chapters.firstOrNull()?.first?.take(34).orEmpty().ifBlank { "Long Documentary" }
+        var headerSubtitle = ""
+        var isPower48 = auto48Laws
+
+        for ((idx, chapterPair) in chapters.withIndex()) {
+            val (chapterTitle, chapterFocus) = chapterPair
+            val chapterSeconds = if (idx == chapters.lastIndex) {
+                (safeTotal - baseSecPerChapter * (chapterCount - 1)).coerceIn(60, 180)
+            } else {
+                baseSecPerChapter.coerceIn(60, 150)
+            }
+            onChapterProgress(idx + 1, chapters.size, chapterTitle)
+
+            val continuityNote = buildString {
+                appendLine("LONG VIDEO CHAPTER ${idx + 1} OF ${chapters.size}: \"$chapterTitle\"")
+                appendLine("OVERALL TOPIC: \"${topicPrompt.trim()}\"")
+                appendLine("CHAPTER FOCUS: $chapterFocus")
+                if (idx == 0) {
+                    appendLine("POSITION: Opening chapter — start with a gripping scroll-stopping hook introducing the whole journey.")
+                } else if (idx == chapters.lastIndex) {
+                    appendLine("POSITION: Final closing chapter — synthesize the big takeaway and end with a memorable closing line.")
+                } else {
+                    appendLine("POSITION: Middle chapter — smoothly transition from the previous chapter without repeating the intro hook or doing a final outro yet.")
+                }
+            }
+
+            val plan = generateVoiceDrivenStoryboard(
+                topicPrompt = continuityNote,
+                targetSeconds = chapterSeconds,
+                toneStyle = toneStyle,
+                aspectRatio = aspectRatio,
+                visualStyle = effectiveStyle,
+                voiceLanguage = voiceLanguage,
+                videoCategory = videoCategory,
+            )
+
+            if (idx == 0) {
+                projectTitle = plan.title.ifBlank { projectTitle }
+                headerSubtitle = plan.headerSubtitle
+                detectedLocale = plan.detectedLocaleTag
+                isPower48 = isPower48 || plan.isPower48Theme
+            }
+            scriptParts.add(plan.assembledScript.trim())
+
+            // Re-assign unique sequential IDs and clean scene numbering across chapters
+            plan.scenes.forEachIndexed { localIdx, scene ->
+                val newSceneNum = allScenes.size + 1
+                allScenes.add(
+                    scene.copy(
+                        id = "ch${idx + 1}_s${localIdx + 1}_${newSceneNum}",
+                        beatRole = when {
+                            idx == 0 && localIdx == 0 -> SceneBeatRole.HOOK
+                            idx == chapters.lastIndex && localIdx == plan.scenes.lastIndex -> SceneBeatRole.OUTRO
+                            localIdx == 0 -> SceneBeatRole.BUILDUP
+                            else -> scene.beatRole
+                        },
+                        visualReason = if (localIdx == 0) {
+                            "Chapter ${idx + 1}: $chapterTitle"
+                        } else {
+                            scene.visualReason
+                        },
+                    )
+                )
+            }
+        }
+
+        val totalMin = safeTotal / 60
+        return StoryboardPlan(
+            title = projectTitle,
+            headerSubtitle = headerSubtitle,
+            detectedLocaleTag = detectedLocale,
+            assembledScript = scriptParts.filter { it.isNotBlank() }.joinToString("\n\n"),
+            scenes = allScenes,
+            directorNotes = "Multi-chapter ${totalMin}m production (${chapters.size} chapters, ${allScenes.size} scenes): " +
+                chapters.joinToString(" → ") { it.first },
+            isPower48Theme = isPower48,
+            resolvedVisualStyle = if (isPower48) VisualStyle.POWER_48_LAWS else effectiveStyle,
+        )
+    }
+
+    /**
+     * Splits very long user-authored scripts (> 300 words) into balanced sentence chunks
+     * so every single sentence is converted into scenes with zero token truncation.
+     */
+    suspend fun generateLongScriptStoryboard(
+        script: String,
+        aspectRatio: AspectRatioOption,
+        visualStyle: VisualStyle,
+        voiceLanguage: VoiceLanguageOption,
+        videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
+        onChapterProgress: (chunkIndex: Int, totalChunks: Int, preview: String) -> Unit = { _, _, _ -> },
+    ): StoryboardPlan {
+        val chunks = chunkLongScript(script.trim(), targetWordsPerChunk = 240)
+        if (chunks.size <= 1) {
+            return generateStoryboard(script, aspectRatio, visualStyle, voiceLanguage, videoCategory)
+        }
+
+        val allScenes = mutableListOf<SceneItem>()
+        var projectTitle = "Long Video"
+        var headerSubtitle = ""
+        var detectedLocale = if (voiceLanguage != VoiceLanguageOption.AUTO) voiceLanguage.localeTag else "en-US"
+        var isPower48 = videoCategory == VideoCategory.DOCUMENTARY && detectPower48Laws(script)
+        var resolvedStyle = if (isPower48) VisualStyle.POWER_48_LAWS else visualStyle
+
+        for ((idx, chunk) in chunks.withIndex()) {
+            val preview = chunk.take(36).replace('\n', ' ').trim()
+            onChapterProgress(idx + 1, chunks.size, "Part ${idx + 1}: $preview…")
+            val partPlan = generateStoryboard(
+                script = chunk,
+                aspectRatio = aspectRatio,
+                visualStyle = resolvedStyle,
+                voiceLanguage = voiceLanguage,
+                videoCategory = videoCategory,
+            )
+            if (idx == 0) {
+                projectTitle = partPlan.title.ifBlank { projectTitle }
+                headerSubtitle = partPlan.headerSubtitle
+                detectedLocale = partPlan.detectedLocaleTag
+                isPower48 = isPower48 || partPlan.isPower48Theme
+                resolvedStyle = partPlan.resolvedVisualStyle
+            }
+            partPlan.scenes.forEachIndexed { localIdx, scene ->
+                val newNum = allScenes.size + 1
+                allScenes.add(
+                    scene.copy(
+                        id = "pt${idx + 1}_s${localIdx + 1}_${newNum}",
+                        beatRole = when {
+                            idx == 0 && localIdx == 0 -> SceneBeatRole.HOOK
+                            idx == chunks.lastIndex && localIdx == partPlan.scenes.lastIndex -> SceneBeatRole.OUTRO
+                            else -> scene.beatRole
+                        },
+                    )
+                )
+            }
+        }
+
+        return StoryboardPlan(
+            title = projectTitle,
+            headerSubtitle = headerSubtitle,
+            detectedLocaleTag = detectedLocale,
+            assembledScript = script.trim(),
+            scenes = allScenes,
+            directorNotes = "Chunked long-script production (${chunks.size} parts, ${allScenes.size} scenes, full script preserved).",
+            isPower48Theme = isPower48,
+            resolvedVisualStyle = resolvedStyle,
+        )
+    }
+
+    private suspend fun generateChapterOutline(
+        topicPrompt: String,
+        chapterCount: Int,
+        toneStyle: VoiceToneStyle,
+        voiceLanguage: VoiceLanguageOption,
+    ): List<Pair<String, String>> {
+        val langNote = when (voiceLanguage) {
+            VoiceLanguageOption.BENGALI_BD -> "Write chapter titles in natural Bengali."
+            VoiceLanguageOption.ENGLISH_US -> "Write chapter titles in crisp English."
+            else -> "Match the language of the topic prompt."
+        }
+        val outlinePrompt = buildString {
+            appendLine("Create a $chapterCount-chapter outline for a long ${toneStyle.instruction} video about:")
+            appendLine("\"${topicPrompt.trim()}\"")
+            appendLine(langNote)
+            appendLine("Return ONLY valid JSON: {\"chapters\":[{\"title\":\"...\",\"focus\":\"one sentence describing what this chapter covers without repeating other chapters\"}]}")
+        }
+        return runCatching {
+            val raw = withTimeout(FALLBACK_TIMEOUT_MS) {
+                val buf = StringBuilder()
+                rescueJsonOnlyModel.generateContentStream(outlinePrompt).collect { chunk ->
+                    chunk.text?.let { buf.append(it) }
+                }
+                buf.toString().trim()
+            }
+            val start = raw.indexOf('{')
+            val end = raw.lastIndexOf('}')
+            val json = JSONObject(if (start >= 0 && end > start) raw.substring(start, end + 1) else raw)
+            val arr = json.optJSONArray("chapters") ?: throw IllegalStateException("No chapters array")
+            val parsed = mutableListOf<Pair<String, String>>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val t = obj.optString("title").trim()
+                val f = obj.optString("focus").trim()
+                if (t.isNotBlank() && f.isNotBlank()) parsed.add(t to f)
+            }
+            if (parsed.size >= 2) parsed.take(chapterCount) else throw IllegalStateException("Too few chapters")
+        }.getOrElse {
+            Log.w(TAG, "Chapter outline fallback used", it)
+            (0 until chapterCount).map { idx ->
+                when (idx) {
+                    0 -> "Introduction & Hook" to "Open strongly, set the stakes, and introduce the core mystery or lesson."
+                    chapterCount - 1 -> "Conclusion & Key Takeaway" to "Bring every insight together with a powerful memorable ending."
+                    else -> "Chapter ${idx + 1}: Deep Dive" to "Explore key psychology, examples, or turning points (part ${idx + 1} of $chapterCount)."
+                }
+            }
+        }
+    }
+
+    private fun chunkLongScript(script: String, targetWordsPerChunk: Int): List<String> {
+        val sentences = script
+            .split(Regex("(?<=[।.!?\\n])\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (sentences.isEmpty()) return listOf(script)
+
+        val chunks = mutableListOf<String>()
+        val current = mutableListOf<String>()
+        var wordCount = 0
+        for (sentence in sentences) {
+            val sWords = sentence.split(Regex("\\s+")).count { it.isNotBlank() }
+            if (current.isNotEmpty() && wordCount + sWords > targetWordsPerChunk) {
+                chunks.add(current.joinToString(" "))
+                current.clear()
+                wordCount = 0
+            }
+            current.add(sentence)
+            wordCount += sWords
+        }
+        if (current.isNotEmpty()) {
+            chunks.add(current.joinToString(" "))
+        }
+        return chunks
     }
 
     private suspend fun streamStructuredJson(prompt: String): String {

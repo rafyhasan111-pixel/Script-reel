@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,12 +41,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.firebase.configureAppCheck
 import com.example.ui.screens.CreateStudioScreen
+import com.example.ui.screens.PhotosVaultScreen
 import com.example.ui.screens.ProjectsLibraryScreen
 import com.example.ui.screens.VideoPreviewScreen
 import com.example.ui.theme.ScriptReelTheme
 import com.example.ui.viewmodel.StudioViewModel
 
 private const val ROUTE_CREATE = "create"
+private const val ROUTE_PHOTOS = "photos"
 private const val ROUTE_PROJECTS = "projects"
 private const val ROUTE_PREVIEW = "preview/{projectId}"
 
@@ -75,7 +79,7 @@ private fun ScriptReelApp() {
     val studioViewModel: StudioViewModel = viewModel()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showTopLevelNav = currentRoute == ROUTE_CREATE || currentRoute == ROUTE_PROJECTS
+    val showTopLevelNav = currentRoute == ROUTE_CREATE || currentRoute == ROUTE_PHOTOS || currentRoute == ROUTE_PROJECTS
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 640.dp
@@ -107,6 +111,27 @@ private fun ScriptReelApp() {
                             },
                             label = { Text(stringResource(R.string.nav_create)) },
                             modifier = Modifier.testTag("nav_create_tab"),
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == ROUTE_PHOTOS,
+                            onClick = {
+                                navController.navigate(ROUTE_PHOTOS) {
+                                    launchSingleTop = true
+                                    popUpTo(ROUTE_CREATE) { inclusive = false }
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_PHOTOS) {
+                                        Icons.Filled.PhotoLibrary
+                                    } else {
+                                        Icons.Outlined.PhotoLibrary
+                                    },
+                                    contentDescription = stringResource(R.string.nav_photos),
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_photos)) },
+                            modifier = Modifier.testTag("nav_photos_tab"),
                         )
                         NavigationBarItem(
                             selected = currentRoute == ROUTE_PROJECTS,
@@ -162,6 +187,25 @@ private fun ScriptReelApp() {
                             label = { Text(stringResource(R.string.nav_create)) },
                         )
                         NavigationRailItem(
+                            selected = currentRoute == ROUTE_PHOTOS,
+                            onClick = {
+                                navController.navigate(ROUTE_PHOTOS) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_PHOTOS) {
+                                        Icons.Filled.PhotoLibrary
+                                    } else {
+                                        Icons.Outlined.PhotoLibrary
+                                    },
+                                    contentDescription = stringResource(R.string.nav_photos),
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_photos)) },
+                        )
+                        NavigationRailItem(
                             selected = currentRoute == ROUTE_PROJECTS,
                             onClick = {
                                 navController.navigate(ROUTE_PROJECTS) {
@@ -193,6 +237,23 @@ private fun ScriptReelApp() {
                             viewModel = studioViewModel,
                             onProjectReady = { projectId ->
                                 navController.navigate("preview/$projectId")
+                            },
+                            onOpenPhotosVault = {
+                                navController.navigate(ROUTE_PHOTOS) {
+                                    launchSingleTop = true
+                                    popUpTo(ROUTE_CREATE) { inclusive = false }
+                                }
+                            },
+                        )
+                    }
+                    composable(ROUTE_PHOTOS) {
+                        PhotosVaultScreen(
+                            viewModel = studioViewModel,
+                            onUseInCreate = {
+                                navController.navigate(ROUTE_CREATE) {
+                                    launchSingleTop = true
+                                    popUpTo(ROUTE_CREATE) { inclusive = false }
+                                }
                             },
                         )
                     }

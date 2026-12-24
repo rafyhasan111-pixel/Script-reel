@@ -170,7 +170,7 @@ class Mp4Exporter(
                         headerTitle = project.title,
                         headerSubtitle = project.headerSubtitle,
                         showCaptions = project.showCaptions,
-                        lyricsMode = project.creationMode == com.example.data.model.CreationMode.SCRIPT_TO_AI_STORY,
+                        lyricsMode = project.hasLyricsMode,
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)

@@ -135,13 +135,47 @@ interface ScriptReelDao {
     suspend fun deleteProject(projectId: String)
 }
 
+@Entity(tableName = "vault_photos")
+data class VaultPhotoEntity(
+    @PrimaryKey val id: String,
+    val localPath: String,
+    val title: String,
+    val caption: String,
+    val tagsCsv: String,
+    val mood: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val analysisStatusName: String = "ANALYZING",
+    val errorMessage: String? = null,
+    val createdAtMs: Long,
+)
+
+@Dao
+interface VaultPhotoDao {
+    @Query("SELECT * FROM vault_photos ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<VaultPhotoEntity>>
+
+    @Query("SELECT * FROM vault_photos ORDER BY createdAtMs DESC")
+    suspend fun getAll(): List<VaultPhotoEntity>
+
+    @Query("SELECT * FROM vault_photos WHERE id = :photoId LIMIT 1")
+    suspend fun getById(photoId: String): VaultPhotoEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(photo: VaultPhotoEntity)
+
+    @Query("DELETE FROM vault_photos WHERE id = :photoId")
+    suspend fun deleteById(photoId: String)
+}
+
 @Database(
-    entities = [ProjectEntity::class, SceneEntity::class],
-    version = 9,
+    entities = [ProjectEntity::class, SceneEntity::class, VaultPhotoEntity::class],
+    version = 10,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
     abstract fun dao(): ScriptReelDao
+    abstract fun vaultPhotoDao(): VaultPhotoDao
 
     companion object {
         @Volatile
@@ -256,6 +290,28 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vault_photos (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        localPath TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        caption TEXT NOT NULL,
+                        tagsCsv TEXT NOT NULL,
+                        mood TEXT NOT NULL,
+                        width INTEGER NOT NULL DEFAULT 0,
+                        height INTEGER NOT NULL DEFAULT 0,
+                        analysisStatusName TEXT NOT NULL DEFAULT 'ANALYZING',
+                        errorMessage TEXT,
+                        createdAtMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -272,6 +328,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
+                        MIGRATION_9_10,
                     )
                     .build()
                     .also { INSTANCE = it }

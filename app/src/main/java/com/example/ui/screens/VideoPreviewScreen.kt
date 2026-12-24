@@ -432,7 +432,7 @@ fun VideoPreviewScreen(
                                             headerTitle = currentProject.title,
                                             headerSubtitle = currentProject.headerSubtitle,
                                             showCaptions = currentProject.showCaptions,
-                                            lyricsMode = currentProject.creationMode == com.example.data.model.CreationMode.SCRIPT_TO_AI_STORY,
+                                            lyricsMode = currentProject.hasLyricsMode,
                                         )
                                     }
                                 }

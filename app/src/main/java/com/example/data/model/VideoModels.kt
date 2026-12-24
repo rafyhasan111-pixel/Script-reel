@@ -27,7 +27,9 @@ enum class VideoDurationTarget(
     MINUTE_1("1m", 60, "8 to 10"),
     MINUTES_2("2m", 120, "12 to 15"),
     MINUTES_3("3m", 180, "15 to 20"),
-    MINUTES_5("5m", 300, "20 to 25"),
+    MINUTES_5("5m", 300, "24 to 30"),
+    MINUTES_7("7m", 420, "32 to 42"),
+    MINUTES_10("10m", 600, "42 to 54"),
 }
 
 enum class VoiceToneStyle(
@@ -334,6 +336,8 @@ enum class VisualStyle(
     DARK_BOX_EDITION("Dark Box", 0xFFD92B2B, 0xFFF0F0F0, 0xFF000000, isDarkFramed = true),
     DARK_VIRAL_FRAME("Viral Frame", 0xFFE5322D, 0xFFFFFFFF, 0xFF000000, isDarkFramed = true),
     TIKTOK_DARK_EDIT("Dark Edit", 0xFF38BDF8, 0xFFE5322D, 0xFF000000, isDarkFramed = true),
+    VECTOR_NOIR_LAWS("Noir Laws", 0xFFEF4444, 0xFFF5D58E, 0xFF07060A, isDarkFramed = true),
+    WARM_EXPLAINER("Explainer", 0xFFF59E0B, 0xFFFFFFFF, 0xFF3E1907, isDarkFramed = true),
     POWER_48_LAWS("48 Laws Navy", 0xFFD4AF37, 0xFF93B4E8, 0xFF040812, isDarkFramed = true),
     KINETIC_NEON("Kinetic Neon", 0xFFFF6B4A, 0xFF22D3EE, 0xFF0B0E14),
     EDITORIAL_LUXE("Editorial Luxe", 0xFFFBBF24, 0xFFF8FAFC, 0xFF141218),
@@ -343,6 +347,7 @@ enum class VisualStyle(
 
 enum class VisualSourceMode(val label: String, val subtitle: String) {
     AI_ART("AI Art", "Bespoke AI scenes + motion (no clips)"),
+    MY_PHOTOS("My Photos", "AI picks best-matching photos from your Vault"),
     MOTION_ONLY("No Clips", "Pure animated motion graphics only"),
     SMART_MIX("Auto Mix", "AI Art + optional web clips"),
     REAL_CLIPS("Web Clips", "Optional stock footage"),
@@ -427,6 +432,22 @@ enum class VideoCategory(
         subtitle = "Black letterbox bars, dark anime art, fast cuts & ice-blue word captions",
         defaultStyle = VisualStyle.TIKTOK_DARK_EDIT,
         defaultSource = VisualSourceMode.AI_ART,
+        defaultShowCaptions = true,
+    ),
+    VECTOR_NOIR_LAWS(
+        label = "Noir Vector",
+        shortTag = "NOIR",
+        subtitle = "48 Laws style animated vector art, gold serif header & red-accent captions",
+        defaultStyle = VisualStyle.VECTOR_NOIR_LAWS,
+        defaultSource = VisualSourceMode.MOTION_ONLY,
+        defaultShowCaptions = true,
+    ),
+    WARM_EXPLAINER_REEL(
+        label = "Explainer Reel",
+        shortTag = "EXPL",
+        subtitle = "Warm amber sunburst, vector character, live % bar & gold caption box",
+        defaultStyle = VisualStyle.WARM_EXPLAINER,
+        defaultSource = VisualSourceMode.MOTION_ONLY,
         defaultShowCaptions = true,
     ),
 }
@@ -548,7 +569,11 @@ data class VideoProject(
     val scenes: List<SceneItem> = emptyList(),
     val exportedMp4Path: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
-)
+) {
+    /** Enables full-bleed motion + live word-by-word karaoke lyrics overlay for AI Story & My Photos videos. */
+    val hasLyricsMode: Boolean
+        get() = creationMode == CreationMode.SCRIPT_TO_AI_STORY || directorNotes.startsWith("My Photos")
+}
 
 data class ScriptPreset(
     val label: String,
@@ -577,3 +602,34 @@ data class PromptPreset(
     val enableAmbientMusic: Boolean = false,
     val videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
 )
+
+enum class PhotoAnalysisStatus(val label: String) {
+    ANALYZING("Analyzing…"),
+    READY("AI Ready"),
+    FAILED("Needs Retry"),
+}
+
+data class VaultPhoto(
+    val id: String = UUID.randomUUID().toString(),
+    val localPath: String,
+    val title: String,
+    val caption: String,
+    val tags: List<String>,
+    val mood: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val analysisStatus: PhotoAnalysisStatus = PhotoAnalysisStatus.ANALYZING,
+    val errorMessage: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
+) {
+    val tagsDisplay: String
+        get() = tags.joinToString(", ")
+
+    val orientationLabel: String
+        get() = when {
+            width <= 0 || height <= 0 -> "photo"
+            height > width * 1.15f -> "portrait"
+            width > height * 1.15f -> "landscape"
+            else -> "square"
+        }
+}

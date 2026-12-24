@@ -64,6 +64,35 @@ object MotionGraphicsRenderer {
             )
             return
         }
+        if (visualStyle == VisualStyle.VECTOR_NOIR_LAWS) {
+            VectorReelStylesEngine.drawNoirLawsVectorScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                p = p,
+                sceneNumber = sceneNumber,
+                totalScenes = totalScenes,
+                headerTitle = headerTitle,
+                showCaptions = showCaptions,
+            )
+            return
+        }
+        if (visualStyle == VisualStyle.WARM_EXPLAINER) {
+            VectorReelStylesEngine.drawWarmExplainerCardScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                p = p,
+                sceneNumber = sceneNumber,
+                totalScenes = totalScenes,
+                headerTitle = headerTitle,
+                headerSubtitle = headerSubtitle,
+                showCaptions = showCaptions,
+            )
+            return
+        }
         if (visualStyle == VisualStyle.TIKTOK_DARK_EDIT && !StudioAnimationEngine.isProMotionTemplate(scene.motionTemplate)) {
             drawTikTokDarkEditScene(
                 canvas = canvas,
@@ -823,14 +852,15 @@ object MotionGraphicsRenderer {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
         val baseScale = maxOf(rect.width() / bw, rect.height() / bh)
-        val zoomSpan = 0.06f + (energyLevel.coerceIn(1, 10) / 10f) * 0.09f
+        val eased = (0.5f - 0.5f * cos(progress.coerceIn(0f, 1f) * PI).toFloat())
+        val zoomSpan = 0.06f + (energyLevel.coerceIn(1, 10) / 10f) * 0.11f
         val (zoom, panXFrac, panYFrac) = when (cameraMovement) {
-            CameraMovement.SLOW_ZOOM_IN -> Triple(1.02f + zoomSpan * progress, 0f, 0f)
-            CameraMovement.SLOW_ZOOM_OUT -> Triple((1.02f + zoomSpan) - zoomSpan * progress, 0f, 0f)
-            CameraMovement.DOLLY_LEFT -> Triple(1.12f, 0.35f - 0.70f * progress, 0f)
-            CameraMovement.DOLLY_RIGHT -> Triple(1.12f, -0.35f + 0.70f * progress, 0f)
-            CameraMovement.PAN_UP -> Triple(1.13f, 0f, 0.32f - 0.64f * progress)
-            CameraMovement.STATIC_HOLD -> Triple(1.03f + 0.018f * sin(progress * PI).toFloat(), 0f, 0f)
+            CameraMovement.SLOW_ZOOM_IN -> Triple(1.01f + zoomSpan * eased, 0f, 0f)
+            CameraMovement.SLOW_ZOOM_OUT -> Triple((1.01f + zoomSpan) - zoomSpan * eased, 0f, 0f)
+            CameraMovement.DOLLY_LEFT -> Triple(1.12f, 0.36f - 0.72f * eased, 0f)
+            CameraMovement.DOLLY_RIGHT -> Triple(1.12f, -0.36f + 0.72f * eased, 0f)
+            CameraMovement.PAN_UP -> Triple(1.13f, 0f, 0.32f - 0.64f * eased)
+            CameraMovement.STATIC_HOLD -> Triple(1.0f, 0f, 0f)
         }
         val scale = baseScale * zoom
         val scaledW = bw * scale
@@ -1097,17 +1127,20 @@ object MotionGraphicsRenderer {
         progress: Float,
         sceneIndex: Int,
         cameraMovement: CameraMovement = CameraMovement.SLOW_ZOOM_IN,
+        energyLevel: Int = 5,
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
         val baseScale = maxOf(w / bw, h / bh)
+        val eased = (0.5f - 0.5f * cos(progress.coerceIn(0f, 1f) * PI).toFloat())
+        val zoomSpan = 0.07f + (energyLevel.coerceIn(1, 10) / 10f) * 0.13f
         val (zoom, panXFrac, panYFrac) = when (cameraMovement) {
-            CameraMovement.SLOW_ZOOM_IN -> Triple(1.02f + 0.11f * progress, 0f, 0f)
-            CameraMovement.SLOW_ZOOM_OUT -> Triple(1.13f - 0.11f * progress, 0f, 0f)
-            CameraMovement.DOLLY_LEFT -> Triple(1.12f, 0.34f - 0.68f * progress, 0f)
-            CameraMovement.DOLLY_RIGHT -> Triple(1.12f, -0.34f + 0.68f * progress, 0f)
-            CameraMovement.PAN_UP -> Triple(1.12f, 0f, 0.30f - 0.60f * progress)
-            CameraMovement.STATIC_HOLD -> Triple(1.03f + 0.015f * sin(progress * PI).toFloat(), 0f, 0f)
+            CameraMovement.SLOW_ZOOM_IN -> Triple(1.01f + zoomSpan * eased, 0f, 0f)
+            CameraMovement.SLOW_ZOOM_OUT -> Triple((1.01f + zoomSpan) - zoomSpan * eased, 0f, 0f)
+            CameraMovement.DOLLY_LEFT -> Triple(1.13f, 0.36f - 0.72f * eased, 0f)
+            CameraMovement.DOLLY_RIGHT -> Triple(1.13f, -0.36f + 0.72f * eased, 0f)
+            CameraMovement.PAN_UP -> Triple(1.13f, 0f, 0.32f - 0.64f * eased)
+            CameraMovement.STATIC_HOLD -> Triple(1.0f, 0f, 0f)
         }
         val scale = baseScale * zoom
         val scaledW = bw * scale
@@ -1606,7 +1639,17 @@ object MotionGraphicsRenderer {
                 progress = p,
                 sceneIndex = sceneNumber,
                 cameraMovement = scene.cameraMovement,
+                energyLevel = scene.energyLevel,
             )
+            // Subtle floating cinema dust/light motes so every photo scene feels alive & motion-rich
+            val motePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            for (i in 0 until 10) {
+                val mx = w * (((i * 0.173f) + p * 0.04f * if (i % 2 == 0) 1f else -1f) % 1f).let { if (it < 0f) it + 1f else it }
+                val my = h * (((i * 0.291f) - p * (0.08f + (i % 3) * 0.03f)) % 1f).let { if (it < 0f) it + 1f else it }
+                val alpha = (28 + (i % 4) * 14)
+                motePaint.color = Color.argb(alpha, Color.red(accent), Color.green(accent), Color.blue(accent))
+                canvas.drawCircle(mx, my, minDim * (0.004f + (i % 3) * 0.002f), motePaint)
+            }
         } else {
             drawAtmosphericGradient(canvas, w, h, accent, secondary, bg, p)
             drawKineticBackdrop(canvas, w, h, accent, secondary, p)

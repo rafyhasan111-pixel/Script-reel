@@ -40,8 +40,11 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Subtitles
@@ -104,6 +107,7 @@ import com.example.ui.viewmodel.StudioViewModel
 fun CreateStudioScreen(
     viewModel: StudioViewModel,
     onProjectReady: (String) -> Unit,
+    onOpenPhotosVault: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val creationMode by viewModel.creationMode.collectAsStateWithLifecycle()
@@ -131,6 +135,7 @@ fun CreateStudioScreen(
     val showCaptions by viewModel.showCaptions.collectAsStateWithLifecycle()
     val enableAmbientMusic by viewModel.enableAmbientMusic.collectAsStateWithLifecycle()
     val attachedClips by viewModel.attachedClipUris.collectAsStateWithLifecycle()
+    val vaultPhotos by viewModel.vaultPhotos.collectAsStateWithLifecycle()
     val generationState by viewModel.generationState.collectAsStateWithLifecycle()
 
     LaunchedEffect(generationState) {
@@ -236,6 +241,8 @@ fun CreateStudioScreen(
                                         VideoCategory.MOTION_GRAPHICS -> "Motion Graphics Studio"
                                         VideoCategory.PSYCHOLOGY_REEL -> "Psychology Reel Studio"
                                         VideoCategory.DARK_TIKTOK_EDIT -> "Dark Edit Studio"
+                                        VideoCategory.VECTOR_NOIR_LAWS -> "Noir Vector Studio"
+                                        VideoCategory.WARM_EXPLAINER_REEL -> "Explainer Reel Studio"
                                     }
                                 },
                                 style = MaterialTheme.typography.headlineMedium,
@@ -446,6 +453,7 @@ fun CreateStudioScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val gridRows = listOf(
+                                listOf(VideoCategory.VECTOR_NOIR_LAWS, VideoCategory.WARM_EXPLAINER_REEL),
                                 listOf(VideoCategory.ANIMATION, VideoCategory.ANIMATION_3D),
                                 listOf(VideoCategory.DOCUMENTARY, VideoCategory.MOTION_GRAPHICS),
                                 listOf(VideoCategory.PSYCHOLOGY_REEL, VideoCategory.DARK_TIKTOK_EDIT),
@@ -619,9 +627,9 @@ fun CreateStudioScreen(
                             } else {
                                 Column {
                                     Slider(
-                                        value = targetDurationSeconds.coerceIn(15, 300).toFloat(),
+                                        value = targetDurationSeconds.coerceIn(15, 600).toFloat(),
                                         onValueChange = { viewModel.setCustomDurationSeconds(it.toInt()) },
-                                        valueRange = 15f..300f,
+                                        valueRange = 15f..600f,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("duration_slider"),
@@ -636,12 +644,20 @@ fun CreateStudioScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                         Text(
-                                            text = "Custom length up to 5 min",
+                                            text = if (targetDurationSeconds >= 240) {
+                                                "Long Video • Multi-Chapter Auto"
+                                            } else {
+                                                "Custom length up to 10 min"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (targetDurationSeconds >= 240) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         )
                                         Text(
-                                            text = "5m",
+                                            text = "10m",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -964,6 +980,7 @@ fun CreateStudioScreen(
                         Text(
                             text = when (visualSourceMode) {
                                 VisualSourceMode.AI_ART -> "Zero stock clips: generates custom dark editorial AI art per beat (uses rich animated motion graphics if offline)."
+                                VisualSourceMode.MY_PHOTOS -> "AI reads your script to pick the best photos, smart zoom / no-zoom motion, and live synced lyrics."
                                 VisualSourceMode.MOTION_ONLY -> "Zero clips & instant build: pure animated dark/kinetic motion graphics synced strictly to your script."
                                 VisualSourceMode.SMART_MIX -> "AI Director mixes bespoke AI Art with optional web stock footage per beat."
                                 VisualSourceMode.REAL_CLIPS -> "Optional: searches web stock clips instead of AI artwork."
@@ -971,6 +988,73 @@ fun CreateStudioScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (visualSourceMode == VisualSourceMode.MY_PHOTOS) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (vaultPhotos.isEmpty()) {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (vaultPhotos.isEmpty()) {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    },
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (vaultPhotos.isEmpty()) {
+                                                "No saved photos yet"
+                                            } else {
+                                                "${vaultPhotos.size} Gallery photo(s) ready for AI"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (vaultPhotos.isEmpty()) {
+                                                "Upload photos in Photos tab first so AI can pick them."
+                                            } else {
+                                                "AI matches mood & meaning to each scene automatically."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OutlinedButton(
+                                        onClick = onOpenPhotosVault,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("open_photo_vault_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PhotoLibrary,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (vaultPhotos.isEmpty()) "Add Photos" else "Manage",
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1298,6 +1382,8 @@ private fun VideoCategoryOptionCard(
         VideoCategory.MOTION_GRAPHICS -> Icons.Filled.AutoGraph
         VideoCategory.PSYCHOLOGY_REEL -> Icons.Filled.Psychology
         VideoCategory.DARK_TIKTOK_EDIT -> Icons.Filled.Bolt
+        VideoCategory.VECTOR_NOIR_LAWS -> Icons.Filled.AccountBalance
+        VideoCategory.WARM_EXPLAINER_REEL -> Icons.Filled.Lightbulb
     }
     Surface(
         shape = MaterialTheme.shapes.medium,

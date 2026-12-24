@@ -6,8 +6,10 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.OpenAiImageService
+import com.example.data.ai.PhotoVaultAiService
 import com.example.data.ai.StoryboardGenerator
 import com.example.data.local.CustomVoiceStore
+import com.example.data.local.PhotoVaultRepository
 import com.example.data.local.ProjectRepository
 import com.example.data.local.ScriptReelDatabase
 import com.example.data.media.ClipMatcherService
@@ -22,6 +24,7 @@ import com.example.data.model.CustomVoiceMode
 import com.example.data.model.CustomVoiceProfile
 import com.example.data.model.MotionTemplate
 import com.example.data.model.NarrationEmotion
+import com.example.data.model.PhotoAnalysisStatus
 import com.example.data.model.PromptPreset
 import com.example.data.model.PsychologyAnimationType
 import com.example.data.model.SceneItem
@@ -29,6 +32,7 @@ import com.example.data.model.SceneVisualType
 import com.example.data.model.ScriptPreset
 import com.example.data.model.StoryImageEngine
 import com.example.data.model.TransitionType
+import com.example.data.model.VaultPhoto
 import com.example.data.model.VideoCategory
 import com.example.data.model.VideoDurationTarget
 import com.example.data.model.VideoProject
@@ -94,12 +98,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = ProjectRepository(
         ScriptReelDatabase.getInstance(application).dao()
     )
+    private val photoVaultRepository = PhotoVaultRepository(
+        application,
+        ScriptReelDatabase.getInstance(application).vaultPhotoDao(),
+    )
+    private val photoVaultAiService = PhotoVaultAiService()
     private val customVoiceStore = CustomVoiceStore(application)
     private val storyboardGenerator = StoryboardGenerator()
     private val openAiImageService = OpenAiImageService()
     val clipMatcherService = ClipMatcherService(application)
     val voiceoverSynthesizer = VoiceoverSynthesizer(application)
     private val mp4Exporter = Mp4Exporter(application, clipMatcherService)
+
+    val vaultPhotos: StateFlow<List<VaultPhoto>> = photoVaultRepository.observePhotos()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _isImportingVaultPhotos = MutableStateFlow(false)
+    val isImportingVaultPhotos: StateFlow<Boolean> = _isImportingVaultPhotos.asStateFlow()
+
+    private val _vaultFeedbackMessage = MutableStateFlow<String?>(null)
+    val vaultFeedbackMessage: StateFlow<String?> = _vaultFeedbackMessage.asStateFlow()
 
     val isOpenAiKeyConfigured: Boolean
         get() = openAiImageService.isConfigured()
@@ -208,6 +226,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     val promptPresets: List<PromptPreset> = listOf(
+        PromptPreset(
+            label = "Noir Vector (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.DOCUMENTARY,
+            duration = VideoDurationTarget.AUTO_SCRIPT,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "The 48 Laws of Power-এর ৫টি সবচেয়ে বিপজ্জনক নিয়ম: Law 1 কখনো বড় মানুষকে ছাপিয়ে যেও না, Law 3 নিজের উদ্দেশ্য গোপন রাখো, Law 6 মনোযোগ আকর্ষণ করো, Law 33 সবার দুর্বলতা খুঁজে বের করো",
+            style = VisualStyle.VECTOR_NOIR_LAWS,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.DARK_MYSTERIOUS_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.VECTOR_NOIR_LAWS,
+        ),
+        PromptPreset(
+            label = "Explainer Reel (BN)",
+            languageHint = VoiceLanguageOption.BENGALI_BD,
+            tone = VoiceToneStyle.ENERGETIC,
+            duration = VideoDurationTarget.AUTO_SCRIPT,
+            ratio = AspectRatioOption.PORTRAIT_9_16,
+            prompt = "সবচেয়ে ডেঞ্জারাস মানুষের মধ্যে এই ৩টি জিনিস থাকে: নাম্বার ১ সবার সাথে সহজে মেশা, নাম্বার ২ মাথা নিচু করে কাজ করে যাওয়া, নাম্বার ৩ অসম্মান করলে চুপচাপ সঠিক সময়ের অপেক্ষা করা",
+            style = VisualStyle.WARM_EXPLAINER,
+            visualSource = VisualSourceMode.MOTION_ONLY,
+            preferredPersona = VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE,
+            showCaptions = true,
+            enableAmbientMusic = true,
+            videoCategory = VideoCategory.WARM_EXPLAINER_REEL,
+        ),
         PromptPreset(
             label = "Dark Edit (BN)",
             languageHint = VoiceLanguageOption.BENGALI_BD,
@@ -454,6 +500,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 VideoCategory.DOCUMENTARY -> VoicePersona.DEEP_CINEMATIC_MALE
                 VideoCategory.PSYCHOLOGY_REEL -> VoicePersona.DARK_MYSTERIOUS_MALE
                 VideoCategory.DARK_TIKTOK_EDIT -> VoicePersona.DARK_MYSTERIOUS_MALE
+                VideoCategory.VECTOR_NOIR_LAWS -> VoicePersona.DARK_MYSTERIOUS_MALE
+                VideoCategory.WARM_EXPLAINER_REEL -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                 VideoCategory.MOTION_GRAPHICS -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                 VideoCategory.ANIMATION -> VoicePersona.EMOTIONAL_STORYTELLING_MALE
                 VideoCategory.ANIMATION_3D -> VoicePersona.DEEP_CINEMATIC_MALE
@@ -473,7 +521,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setCustomDurationSeconds(seconds: Int) {
-        _targetDurationSeconds.value = seconds.coerceIn(15, 300)
+        _targetDurationSeconds.value = seconds.coerceIn(15, 600)
     }
 
     fun setVoiceToneStyle(tone: VoiceToneStyle) {
@@ -531,15 +579,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun setVisualStyle(style: VisualStyle) {
         _visualStyle.value = style
         if (style.isDarkFramed) {
-            _showCaptions.value = (style == VisualStyle.TIKTOK_DARK_EDIT)
+            val isPureVectorReel = style == VisualStyle.VECTOR_NOIR_LAWS || style == VisualStyle.WARM_EXPLAINER
+            _showCaptions.value = (style == VisualStyle.TIKTOK_DARK_EDIT || isPureVectorReel)
             _enableAmbientMusic.value = true
-            _visualSourceMode.value = VisualSourceMode.AI_ART
-            _useAiGeneratedVisuals.value = true
+            _visualSourceMode.value = if (isPureVectorReel) VisualSourceMode.MOTION_ONLY else VisualSourceMode.AI_ART
+            _useAiGeneratedVisuals.value = !isPureVectorReel
             if (_activeCustomVoice.value == null) {
-                val suggested = if (style == VisualStyle.DARK_BOX_EDITION || style == VisualStyle.TIKTOK_DARK_EDIT) {
-                    VoicePersona.DARK_MYSTERIOUS_MALE
-                } else {
-                    VoicePersona.DEEP_CINEMATIC_MALE
+                val suggested = when (style) {
+                    VisualStyle.DARK_BOX_EDITION, VisualStyle.TIKTOK_DARK_EDIT, VisualStyle.VECTOR_NOIR_LAWS ->
+                        VoicePersona.DARK_MYSTERIOUS_MALE
+                    VisualStyle.WARM_EXPLAINER ->
+                        VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
+                    else -> VoicePersona.DEEP_CINEMATIC_MALE
                 }
                 _selectedVoicePersona.value = suggested
                 _speechRate.value = suggested.defaultRate
@@ -1043,7 +1094,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         val wantAiArt = when (visualSource) {
             VisualSourceMode.AI_ART -> true
-            VisualSourceMode.REAL_CLIPS -> false
+            VisualSourceMode.REAL_CLIPS, VisualSourceMode.MY_PHOTOS -> false
             VisualSourceMode.SMART_MIX -> scene.recommendedVisualType == SceneVisualType.AI_ART
             VisualSourceMode.MOTION_ONLY -> true
         }
@@ -1179,13 +1230,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.12f,
                 )
 
-                val plan = storyboardGenerator.generateStoryboard(
-                    script = rawScript,
-                    aspectRatio = chosenRatio,
-                    visualStyle = chosenStyle,
-                    voiceLanguage = chosenVoice,
-                    videoCategory = VideoCategory.DOCUMENTARY,
-                )
+                val rawWordCount = rawScript.split(Regex("\\s+")).count { it.isNotBlank() }
+                val plan = if (rawWordCount > 300) {
+                    storyboardGenerator.generateLongScriptStoryboard(
+                        script = rawScript,
+                        aspectRatio = chosenRatio,
+                        visualStyle = chosenStyle,
+                        voiceLanguage = chosenVoice,
+                        videoCategory = VideoCategory.DOCUMENTARY,
+                        onChapterProgress = { partIdx, totalParts, preview ->
+                            _generationState.value = GenerationState.Processing(
+                                stepIndex = 1,
+                                totalSteps = 4,
+                                label = "Step 1 ($partIdx/$totalParts): $preview",
+                                progress = 0.06f + 0.12f * (partIdx.toFloat() / totalParts),
+                            )
+                        },
+                    )
+                } else {
+                    storyboardGenerator.generateStoryboard(
+                        script = rawScript,
+                        aspectRatio = chosenRatio,
+                        visualStyle = chosenStyle,
+                        voiceLanguage = chosenVoice,
+                        videoCategory = VideoCategory.DOCUMENTARY,
+                    )
+                }
 
                 val projectId = UUID.randomUUID().toString()
 
@@ -1383,6 +1453,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _generationState.value = GenerationState.Error("Please enter a prompt or topic idea to generate the voice & clips.")
             return
         }
+        if (_visualSourceMode.value == VisualSourceMode.MY_PHOTOS && vaultPhotos.value.isEmpty()) {
+            _generationState.value = GenerationState.Error("Photo Vault খালি আছে। আগে 'Photos' ট্যাব থেকে Gallery-র ছবি আপলোড করুন।")
+            return
+        }
 
         verifyFirebaseReady()?.let { configError ->
             _generationState.value = GenerationState.Error(configError)
@@ -1431,15 +1505,40 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.16f,
                 )
 
-                val plan = storyboardGenerator.generateVoiceDrivenStoryboard(
-                    topicPrompt = rawPrompt,
-                    targetSeconds = targetSeconds,
-                    toneStyle = chosenTone,
-                    aspectRatio = chosenRatio,
-                    visualStyle = chosenStyle,
-                    voiceLanguage = chosenVoice,
-                    videoCategory = chosenCategory,
-                )
+                val inferredPromptSeconds = if (targetSeconds <= 0) {
+                    storyboardGenerator.inferRequestedDurationSeconds(rawPrompt)
+                } else null
+                val effectiveTargetSeconds = inferredPromptSeconds ?: targetSeconds
+
+                val plan = if (effectiveTargetSeconds >= 240) {
+                    storyboardGenerator.generateLongVoiceDrivenStoryboard(
+                        topicPrompt = rawPrompt,
+                        targetSeconds = effectiveTargetSeconds,
+                        toneStyle = chosenTone,
+                        aspectRatio = chosenRatio,
+                        visualStyle = chosenStyle,
+                        voiceLanguage = chosenVoice,
+                        videoCategory = chosenCategory,
+                        onChapterProgress = { chIdx, totalCh, chTitle ->
+                            _generationState.value = GenerationState.Processing(
+                                stepIndex = 1,
+                                totalSteps = 4,
+                                label = "Chapter $chIdx/$totalCh: $chTitle…",
+                                progress = 0.08f + 0.16f * (chIdx.toFloat() / totalCh),
+                            )
+                        },
+                    )
+                } else {
+                    storyboardGenerator.generateVoiceDrivenStoryboard(
+                        topicPrompt = rawPrompt,
+                        targetSeconds = effectiveTargetSeconds,
+                        toneStyle = chosenTone,
+                        aspectRatio = chosenRatio,
+                        visualStyle = chosenStyle,
+                        voiceLanguage = chosenVoice,
+                        videoCategory = chosenCategory,
+                    )
+                }
 
                 val projectId = UUID.randomUUID().toString()
 
@@ -1505,44 +1604,63 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.72f,
                 )
 
-                val effectiveStyle = plan.resolvedVisualStyle
                 val effectiveSource = if (plan.isPower48Theme && chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
                     VisualSourceMode.AI_ART
                 } else {
                     chosenVisualSource
                 }
-                val usedClipUrls = mutableSetOf<String>()
-                val finalScenes = mutableListOf<SceneItem>()
-                for ((idx, scene) in voicedScenes.withIndex()) {
-                    val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
-                    val stepVerb = when (effectiveSource) {
-                        VisualSourceMode.REAL_CLIPS -> "Matching clip"
-                        VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
-                        VisualSourceMode.AI_ART -> "Creating AI art"
-                        VisualSourceMode.SMART_MIX -> "AI Director picking ${scene.beatRole.label.lowercase()} (${scene.recommendedVisualType.label})"
-                    }
+                val effectiveStyle = if (
+                    effectiveSource == VisualSourceMode.MY_PHOTOS &&
+                    (plan.resolvedVisualStyle == VisualStyle.VECTOR_NOIR_LAWS || plan.resolvedVisualStyle == VisualStyle.WARM_EXPLAINER)
+                ) {
+                    VisualStyle.DARK_BOX_EDITION
+                } else {
+                    plan.resolvedVisualStyle
+                }
+                val finalScenes = if (effectiveSource == VisualSourceMode.MY_PHOTOS) {
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "$stepVerb • ${idx + 1}/${voicedScenes.size}…",
-                        progress = pct,
+                        label = "AI is picking the best photos from your Photo Vault…",
+                        progress = 0.78f,
                     )
-                    val pickedUri = userClips.getOrNull(idx)?.toString()
-                    if (pickedUri != null) {
-                        finalScenes.add(scene.copy(userPickedUri = pickedUri))
-                        continue
-                    }
-                    finalScenes.add(
-                        resolveVisualForScene(
-                            projectId = projectId,
-                            scene = scene,
-                            visualStyle = effectiveStyle,
-                            aspectRatio = chosenRatio,
-                            visualSource = effectiveSource,
-                            excludeUrls = usedClipUrls,
-                            videoCategory = chosenCategory,
+                    applyVaultPhotoMatches(voicedScenes)
+                } else {
+                    val usedClipUrls = mutableSetOf<String>()
+                    val matchedList = mutableListOf<SceneItem>()
+                    for ((idx, scene) in voicedScenes.withIndex()) {
+                        val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
+                        val stepVerb = when (effectiveSource) {
+                            VisualSourceMode.REAL_CLIPS -> "Matching clip"
+                            VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
+                            VisualSourceMode.AI_ART -> "Creating AI art"
+                            VisualSourceMode.MY_PHOTOS -> "Picking from My Photos"
+                            VisualSourceMode.SMART_MIX -> "AI Director picking ${scene.beatRole.label.lowercase()} (${scene.recommendedVisualType.label})"
+                        }
+                        _generationState.value = GenerationState.Processing(
+                            stepIndex = 3,
+                            totalSteps = 4,
+                            label = "$stepVerb • ${idx + 1}/${voicedScenes.size}…",
+                            progress = pct,
                         )
-                    )
+                        val pickedUri = userClips.getOrNull(idx)?.toString()
+                        if (pickedUri != null) {
+                            matchedList.add(scene.copy(userPickedUri = pickedUri))
+                            continue
+                        }
+                        matchedList.add(
+                            resolveVisualForScene(
+                                projectId = projectId,
+                                scene = scene,
+                                visualStyle = effectiveStyle,
+                                aspectRatio = chosenRatio,
+                                visualSource = effectiveSource,
+                                excludeUrls = usedClipUrls,
+                                videoCategory = chosenCategory,
+                            )
+                        )
+                    }
+                    matchedList
                 }
 
                 _generationState.value = GenerationState.Processing(
@@ -1576,9 +1694,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     detectedLocaleTag = plan.detectedLocaleTag,
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
-                    showCaptions = chosenShowCaptions,
+                    showCaptions = if (effectiveSource == VisualSourceMode.MY_PHOTOS) true else chosenShowCaptions,
                     enableAmbientMusic = chosenAmbient || isPower48Final,
-                    directorNotes = plan.directorNotes,
+                    directorNotes = if (effectiveSource == VisualSourceMode.MY_PHOTOS) {
+                        "My Photos (AI Smart Zoom + Lyrics): ${plan.directorNotes}"
+                    } else {
+                        plan.directorNotes
+                    },
                     isPower48Theme = isPower48Final,
                     qcSummary = qcSummary,
                     scenes = qcScenes,
@@ -1603,6 +1725,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val rawScript = _scriptText.value.trim()
         if (rawScript.length < 10) {
             _generationState.value = GenerationState.Error("Please enter a script with at least a couple of sentences.")
+            return
+        }
+        if (_visualSourceMode.value == VisualSourceMode.MY_PHOTOS && vaultPhotos.value.isEmpty()) {
+            _generationState.value = GenerationState.Error("Photo Vault খালি আছে। আগে 'Photos' ট্যাব থেকে Gallery-র ছবি আপলোড করুন।")
             return
         }
 
@@ -1647,13 +1773,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.15f,
                 )
 
-                val plan = storyboardGenerator.generateStoryboard(
-                    script = rawScript,
-                    aspectRatio = chosenRatio,
-                    visualStyle = chosenStyle,
-                    voiceLanguage = chosenVoice,
-                    videoCategory = chosenCategory,
-                )
+                val rawWordCount = rawScript.split(Regex("\\s+")).count { it.isNotBlank() }
+                val plan = if (rawWordCount > 300) {
+                    storyboardGenerator.generateLongScriptStoryboard(
+                        script = rawScript,
+                        aspectRatio = chosenRatio,
+                        visualStyle = chosenStyle,
+                        voiceLanguage = chosenVoice,
+                        videoCategory = chosenCategory,
+                        onChapterProgress = { partIdx, totalParts, preview ->
+                            _generationState.value = GenerationState.Processing(
+                                stepIndex = 1,
+                                totalSteps = 4,
+                                label = "Writing Part $partIdx/$totalParts: $preview",
+                                progress = 0.08f + 0.18f * (partIdx.toFloat() / totalParts),
+                            )
+                        },
+                    )
+                } else {
+                    storyboardGenerator.generateStoryboard(
+                        script = rawScript,
+                        aspectRatio = chosenRatio,
+                        visualStyle = chosenStyle,
+                        voiceLanguage = chosenVoice,
+                        videoCategory = chosenCategory,
+                    )
+                }
 
                 val projectId = UUID.randomUUID().toString()
 
@@ -1664,45 +1809,64 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     progress = 0.45f,
                 )
 
-                val effectiveStyle = plan.resolvedVisualStyle
                 val effectiveSource = if (plan.isPower48Theme && chosenVisualSource == VisualSourceMode.REAL_CLIPS) {
                     VisualSourceMode.AI_ART
                 } else {
                     chosenVisualSource
                 }
-                val usedClipUrls = mutableSetOf<String>()
-                val enrichedWithClips = mutableListOf<SceneItem>()
-                for ((idx, scene) in plan.scenes.withIndex()) {
-                    val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
-                    val stepVerb = when (effectiveSource) {
-                        VisualSourceMode.REAL_CLIPS -> "Matching documentary clip"
-                        VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
-                        VisualSourceMode.AI_ART -> "Creating AI art"
-                        VisualSourceMode.SMART_MIX -> "AI Director picking ${scene.beatRole.label.lowercase()} (${scene.recommendedVisualType.label})"
-                    }
+                val effectiveStyle = if (
+                    effectiveSource == VisualSourceMode.MY_PHOTOS &&
+                    (plan.resolvedVisualStyle == VisualStyle.VECTOR_NOIR_LAWS || plan.resolvedVisualStyle == VisualStyle.WARM_EXPLAINER)
+                ) {
+                    VisualStyle.DARK_BOX_EDITION
+                } else {
+                    plan.resolvedVisualStyle
+                }
+                val enrichedWithClips = if (effectiveSource == VisualSourceMode.MY_PHOTOS) {
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 2,
                         totalSteps = 4,
-                        label = "$stepVerb • ${idx + 1}/${plan.scenes.size}…",
-                        progress = pct,
+                        label = "AI is picking the best photos from your Photo Vault…",
+                        progress = 0.50f,
                     )
-                    val pickedUri = userClips.getOrNull(idx)?.toString()
-                    if (pickedUri != null) {
-                        enrichedWithClips.add(scene.copy(userPickedUri = pickedUri))
-                        continue
-                    }
-
-                    enrichedWithClips.add(
-                        resolveVisualForScene(
-                            projectId = projectId,
-                            scene = scene,
-                            visualStyle = effectiveStyle,
-                            aspectRatio = chosenRatio,
-                            visualSource = effectiveSource,
-                            excludeUrls = usedClipUrls,
-                            videoCategory = chosenCategory,
+                    applyVaultPhotoMatches(plan.scenes)
+                } else {
+                    val usedClipUrls = mutableSetOf<String>()
+                    val matchedList = mutableListOf<SceneItem>()
+                    for ((idx, scene) in plan.scenes.withIndex()) {
+                        val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
+                        val stepVerb = when (effectiveSource) {
+                            VisualSourceMode.REAL_CLIPS -> "Matching documentary clip"
+                            VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
+                            VisualSourceMode.AI_ART -> "Creating AI art"
+                            VisualSourceMode.MY_PHOTOS -> "Picking from My Photos"
+                            VisualSourceMode.SMART_MIX -> "AI Director picking ${scene.beatRole.label.lowercase()} (${scene.recommendedVisualType.label})"
+                        }
+                        _generationState.value = GenerationState.Processing(
+                            stepIndex = 2,
+                            totalSteps = 4,
+                            label = "$stepVerb • ${idx + 1}/${plan.scenes.size}…",
+                            progress = pct,
                         )
-                    )
+                        val pickedUri = userClips.getOrNull(idx)?.toString()
+                        if (pickedUri != null) {
+                            matchedList.add(scene.copy(userPickedUri = pickedUri))
+                            continue
+                        }
+
+                        matchedList.add(
+                            resolveVisualForScene(
+                                projectId = projectId,
+                                scene = scene,
+                                visualStyle = effectiveStyle,
+                                aspectRatio = chosenRatio,
+                                visualSource = effectiveSource,
+                                excludeUrls = usedClipUrls,
+                                videoCategory = chosenCategory,
+                            )
+                        )
+                    }
+                    matchedList
                 }
 
                 val finalScenes = if (useDirectNarration && customVoice != null) {
@@ -1784,9 +1948,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     detectedLocaleTag = plan.detectedLocaleTag,
                     customVoiceAudioPath = if (useDirectNarration) customVoice?.audioPath else null,
                     customVoiceMode = activeMode,
-                    showCaptions = chosenShowCaptions,
+                    showCaptions = if (effectiveSource == VisualSourceMode.MY_PHOTOS) true else chosenShowCaptions,
                     enableAmbientMusic = chosenAmbient || isPower48Final,
-                    directorNotes = plan.directorNotes,
+                    directorNotes = if (effectiveSource == VisualSourceMode.MY_PHOTOS) {
+                        "My Photos (AI Smart Zoom + Lyrics): ${plan.directorNotes}"
+                    } else {
+                        plan.directorNotes
+                    },
                     isPower48Theme = isPower48Final,
                     qcSummary = qcSummary,
                     scenes = qcScenes,
@@ -2092,5 +2260,172 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         voiceoverSynthesizer.release()
+    }
+    // ── Personal Photo Vault (Gallery Upload + AI Tagging + Smart Scene Matching) ──
+
+    fun activateMyPhotosSource() {
+        _visualSourceMode.value = VisualSourceMode.MY_PHOTOS
+        _useAiGeneratedVisuals.value = false
+    }
+
+    fun clearVaultFeedback() {
+        _vaultFeedbackMessage.value = null
+    }
+
+    fun importGalleryPhotosToVault(uris: List<Uri>) {
+        if (uris.isEmpty() || _isImportingVaultPhotos.value) return
+        viewModelScope.launch {
+            _isImportingVaultPhotos.value = true
+            _vaultFeedbackMessage.value = null
+            var importedCount = 0
+            var analyzedCount = 0
+            var firstError: String? = null
+            try {
+                for (uri in uris) {
+                    val photo = photoVaultRepository.importFromUri(uri) ?: continue
+                    importedCount++
+                    val ok = runCatching { analyzeVaultPhotoInternal(photo) }
+                        .onFailure { err ->
+                            if (err is CancellationException) throw err
+                            if (firstError == null) firstError = err.localizedMessage ?: "AI tagging failed."
+                        }
+                        .getOrDefault(false)
+                    if (ok) analyzedCount++
+                }
+                _vaultFeedbackMessage.value = when {
+                    importedCount == 0 -> "Could not read selected images."
+                    analyzedCount == importedCount -> "$importedCount photo(s) saved & AI-tagged!"
+                    firstError != null -> "Saved $importedCount photo(s). AI tagged $analyzedCount. Note: $firstError"
+                    else -> "Saved $importedCount photo(s) ($analyzedCount AI-tagged)."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isImportingVaultPhotos.value = false
+            }
+        }
+    }
+
+    fun retryAnalyzeVaultPhoto(photoId: String) {
+        viewModelScope.launch {
+            val photo = photoVaultRepository.getPhoto(photoId) ?: return@launch
+            photoVaultRepository.savePhoto(
+                photo.copy(analysisStatus = PhotoAnalysisStatus.ANALYZING, errorMessage = null)
+            )
+            try {
+                val ok = analyzeVaultPhotoInternal(photo)
+                _vaultFeedbackMessage.value = if (ok) "Updated AI tags for \"${photo.title}\"." else "Retry failed."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _vaultFeedbackMessage.value = e.localizedMessage ?: "AI tagging failed."
+            }
+        }
+    }
+
+    fun retryAllFailedVaultPhotos() {
+        viewModelScope.launch {
+            val failed = photoVaultRepository.getAllPhotos().filter { it.analysisStatus == PhotoAnalysisStatus.FAILED }
+            if (failed.isEmpty()) return@launch
+            var fixed = 0
+            for (photo in failed) {
+                photoVaultRepository.savePhoto(
+                    photo.copy(analysisStatus = PhotoAnalysisStatus.ANALYZING, errorMessage = null)
+                )
+                val ok = runCatching { analyzeVaultPhotoInternal(photo) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(false)
+                if (ok) fixed++
+            }
+            _vaultFeedbackMessage.value = "Re-analyzed $fixed/${failed.size} photo(s)."
+        }
+    }
+
+    fun updateVaultPhotoMetadata(photoId: String, title: String, caption: String, tagsCsv: String, mood: String) {
+        viewModelScope.launch {
+            val existing = photoVaultRepository.getPhoto(photoId) ?: return@launch
+            val cleanTags = tagsCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
+            photoVaultRepository.savePhoto(
+                existing.copy(
+                    title = title.trim().ifBlank { existing.title }.take(40),
+                    caption = caption.trim(),
+                    tags = cleanTags,
+                    mood = mood.trim().lowercase().ifBlank { "neutral" },
+                    analysisStatus = PhotoAnalysisStatus.READY,
+                    errorMessage = null,
+                )
+            )
+            _vaultFeedbackMessage.value = "Saved changes for \"${title.trim().ifBlank { existing.title }}\"."
+        }
+    }
+
+    fun deleteVaultPhoto(photoId: String) {
+        viewModelScope.launch {
+            photoVaultRepository.deletePhoto(photoId)
+        }
+    }
+
+    private suspend fun analyzeVaultPhotoInternal(photo: VaultPhoto): Boolean {
+        val bmp = photoVaultRepository.loadAnalysisBitmap(photo)
+        if (bmp == null) {
+            photoVaultRepository.savePhoto(
+                photo.copy(
+                    analysisStatus = PhotoAnalysisStatus.FAILED,
+                    errorMessage = "Could not open image file.",
+                )
+            )
+            return false
+        }
+        return try {
+            val analysis = photoVaultAiService.analyzePhoto(bmp)
+            photoVaultRepository.savePhoto(
+                photo.copy(
+                    title = analysis.title,
+                    caption = analysis.caption,
+                    tags = analysis.tags,
+                    mood = analysis.mood,
+                    analysisStatus = PhotoAnalysisStatus.READY,
+                    errorMessage = null,
+                )
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed AI analysis for vault photo ${photo.id}", e)
+            photoVaultRepository.savePhoto(
+                photo.copy(
+                    title = photo.title.takeIf { it != "New Photo" } ?: "Saved Photo",
+                    caption = "Tap Retry AI Tag to analyze automatically.",
+                    analysisStatus = PhotoAnalysisStatus.FAILED,
+                    errorMessage = e.localizedMessage ?: "AI tagging failed.",
+                )
+            )
+            false
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    private suspend fun applyVaultPhotoMatches(scenes: List<SceneItem>): List<SceneItem> {
+        val available = photoVaultRepository.getAllPhotos().filter { File(it.localPath).exists() }
+        if (available.isEmpty()) {
+            throw IllegalStateException("Your Photo Vault is empty. Upload photos in the Photos tab first.")
+        }
+        val byId = available.associateBy { it.id }
+        val matches = photoVaultAiService.matchPhotosToScenes(scenes, available)
+        return scenes.mapIndexed { idx, scene ->
+            val match = matches[idx]
+            val photo = match?.photoId?.let { byId[it] } ?: available[idx % available.size]
+            scene.copy(
+                clipLocalPath = photo.localPath,
+                clipThumbnailUrl = null,
+                clipIsVideo = false,
+                recommendedVisualType = SceneVisualType.REAL_CLIP,
+                cameraMovement = match?.cameraMovement ?: scene.cameraMovement,
+                energyLevel = match?.energyLevel ?: scene.energyLevel,
+                visualReason = match?.reason ?: "Matched from your Photo Vault: ${photo.title}",
+            )
+        }
     }
 }
