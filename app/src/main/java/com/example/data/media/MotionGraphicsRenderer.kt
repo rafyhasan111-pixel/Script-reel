@@ -426,6 +426,21 @@ object MotionGraphicsRenderer {
         DarkEditFxEngine.drawBeatTransition(canvas, winRect, p, sceneNumber, scene.beatRole, cyan)
         canvas.restore()
 
+        // 5b. Bold thumbnail-style topic callout in the upper black matte bar synced to voice
+        if (winRect.top >= minDim * 0.11f) {
+            ThumbnailTopicOverlay.drawThumbnailTopicBanner(
+                canvas = canvas,
+                w = w,
+                h = h,
+                centerY = winRect.top * 0.54f,
+                scene = scene,
+                accentColor = if (sceneNumber % 2 == 0) cyan else crimson,
+                p = p,
+                compactMode = true,
+                showKicker = true,
+            )
+        }
+
         // 6. Signature borderless word-by-word pop-in captions in the lower black matte bar
         if (showCaptions) {
             val captionSource = scene.narrationText.ifBlank { scene.captionSubtitle.ifBlank { scene.motionHeadline } }
@@ -837,6 +852,22 @@ object MotionGraphicsRenderer {
                 title = effectiveTitle,
                 subtitle = headerSubtitle.trim(),
                 accentRed = crimson,
+            )
+        }
+
+        // 5b. Voice-synced thumbnail topic callout inside the lower visual edge (keeps top title rock-steady)
+        if (frames.isNotEmpty() || psychAnim != PsychologyAnimationType.NONE) {
+            ThumbnailTopicOverlay.drawThumbnailTopicBanner(
+                canvas = canvas,
+                w = w,
+                h = h,
+                centerY = frameRect.bottom - minDim * 0.115f,
+                scene = scene,
+                accentColor = if (isPower48) Color.rgb(212, 175, 55) else crimson,
+                p = p,
+                headerTitle = effectiveTitle,
+                compactMode = true,
+                showKicker = true,
             )
         }
 
@@ -1694,25 +1725,18 @@ object MotionGraphicsRenderer {
         drawStoryProgressHeader(canvas, w, h, accent, sceneNumber, totalScenes, p, globalProgress)
         drawDocumentaryCutBadge(canvas, w, h, accent, sceneNumber, totalScenes)
 
-        // Subtle scene title at top-right/below bar
-        val headline = scene.motionHeadline.trim()
-        if (headline.isNotBlank()) {
-            val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(240, 255, 255, 255)
-                textSize = minDim * 0.044f
-                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-                setShadowLayer(minDim * 0.015f, 0f, minDim * 0.004f, Color.argb(210, 0, 0, 0))
-            }
-            val maxTitleW = (w * 0.84f).toInt().coerceAtLeast(80)
-            val titleLayout = StaticLayout.Builder.obtain(headline, 0, headline.length, titlePaint, maxTitleW)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setMaxLines(2)
-                .build()
-            canvas.save()
-            canvas.translate((w - maxTitleW) / 2f, h * 0.11f)
-            titleLayout.draw(canvas)
-            canvas.restore()
-        }
+        // Voice-synced bold thumbnail-style topic headline replacing plain top title
+        ThumbnailTopicOverlay.drawThumbnailTopicBanner(
+            canvas = canvas,
+            w = w,
+            h = h,
+            centerY = h * 0.175f,
+            scene = scene,
+            accentColor = accent,
+            p = p,
+            compactMode = false,
+            showKicker = true,
+        )
 
         // Karaoke live lyrics dock (always uses full spoken narrationText when available)
         if (showLyrics) {

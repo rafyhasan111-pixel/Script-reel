@@ -216,6 +216,19 @@ object SeamlessPhotoReelRenderer {
         canvas.drawRect(0f, 0f, w, barH, Paint().apply { color = Color.argb(85, 255, 255, 255) })
         canvas.drawRect(0f, 0f, w * globalProgress.coerceIn(0f, 1f), barH, Paint().apply { color = accent })
 
+        // Voice-synced bold thumbnail-style topic headline in the upper-third safe zone
+        ThumbnailTopicOverlay.drawThumbnailTopicBanner(
+            canvas = canvas,
+            w = w,
+            h = h,
+            centerY = h * 0.165f,
+            scene = scene,
+            accentColor = accent,
+            p = p,
+            compactMode = false,
+            showKicker = true,
+        )
+
         // Continuous word-by-word karaoke lyrics synced across the FULL spoken narration!
         if (showLyrics) {
             val lyricSource = scene.narrationText.trim().ifBlank { currBeat.phraseText }

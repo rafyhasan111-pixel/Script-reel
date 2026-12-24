@@ -115,7 +115,7 @@ class StoryboardGenerator {
                             description = "Clear 1-sentence visual description proving exactly how the visual represents this narration line"
                         ),
                         "motionHeadline" to Schema.string(
-                            description = "Bold 2 to 5 word headline shown on screen"
+                            description = "Punchy, high-impact 2 to 4 word THUMBNAIL headline highlighting the single most important topic/key point of this voiceover line, in the SAME language as narrationText (e.g. Bengali for Bengali script, English for English script)"
                         ),
                         "captionSubtitle" to Schema.string(
                             description = "Short readable lower-third caption matching the voiceover"
@@ -496,7 +496,7 @@ class StoryboardGenerator {
             } else if (effectiveStyle == VisualStyle.TIKTOK_DARK_EDIT || videoCategory == VideoCategory.DARK_TIKTOK_EDIT) {
                 appendLine("- Pace cuts tightly (2.0 to 3.5 seconds per beat) with crisp dip-to-black cuts between every phrase.")
                 appendLine("- Every beat's aiImagePrompt MUST describe a moody, dark atmospheric anime/cinematic digital art still (deep midnight blue, blood crimson accents, pitch-black shadows, glowing eyes, intense silhouettes, mirrors, clocks, shadow corridors, surreal psychological metaphors matching that exact sentence). NO text, NO watermarks.")
-                appendLine("- Keep narrationEmotion mostly MYSTERIOUS, SERIOUS, SUSPENSEFUL, or AUTHORITATIVE, and backgroundSoundCue TENSION_PULSE or LOW_DRONE.")
+                appendLine("- Keep narrationEmotion mostly MYSTERIOUS, SERIOUS, SUSPENSEFUL, or AUTHORITATIVE, and backgroundSoundCue TENSION_PULSE or DARK_DRONE.")
             } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME && videoCategory != VideoCategory.MOTION_GRAPHICS && videoCategory != VideoCategory.ANIMATION && videoCategory != VideoCategory.ANIMATION_3D) {
                 appendLine("- projectTitle should be a short dramatic hook like 'The Laws - 7/48', 'Dark Rule - 1/3', or 'Power Principle'.")
                 appendLine("- Every beat's aiImagePrompt MUST describe a moody chiaroscuro dark cinema still (no embedded text, silhouette or intense close-up, deep shadows, crimson/amber rim lighting, matching that exact line).")
@@ -796,7 +796,7 @@ class StoryboardGenerator {
         videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
         onChapterProgress: (chunkIndex: Int, totalChunks: Int, preview: String) -> Unit = { _, _, _ -> },
     ): StoryboardPlan {
-        val chunks = chunkLongScript(script.trim(), targetWordsPerChunk = 240)
+        val chunks = chunkLongScript(script.trim(), targetWordsPerChunk = 160)
         if (chunks.size <= 1) {
             return generateStoryboard(script, aspectRatio, visualStyle, voiceLanguage, videoCategory)
         }
@@ -958,30 +958,47 @@ class StoryboardGenerator {
                 throw e
             }
             Log.w(TAG, "All structured schema models failed; attempting schema-free JSON rescue", e)
-            delay(1_000L)
             val rescuePrompt = prompt + "\n\nReturn ONLY a valid JSON object with keys: " +
                 "projectTitle, headerSubtitle, detectedLocaleTag, directorNotes, isPower48Theme, and scenes " +
                 "(array of objects with narrationText, visualDescription, motionHeadline, captionSubtitle, " +
                 "motionTemplate, transitionType, cameraMovement, backgroundSoundCue, clipSearchQuery, fallbackClipQuery, " +
                 "aiImagePrompt, accentHex, estimatedDurationMs, recommendedVisualType, beatRole, energyLevel, visualReason, " +
                 "psychologyAnimation, narrationEmotion)."
-            val rescueText = withTimeout(FALLBACK_TIMEOUT_MS) {
-                val buffer = StringBuilder()
-                rescueJsonOnlyModel.generateContentStream(rescuePrompt).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
+            var rescueParsed: String? = null
+            var lastRescueErr: Exception? = null
+            for (attempt in 0 until 2) {
+                delay(1_100L * (attempt + 1))
+                try {
+                    val rescueText = withTimeout(FALLBACK_TIMEOUT_MS) {
+                        val buffer = StringBuilder()
+                        rescueJsonOnlyModel.generateContentStream(rescuePrompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                buffer.append(delta)
+                            }
+                        }
+                        buffer.toString()
+                    }.trim()
+                    val startIdx = rescueText.indexOf('{')
+                    val endIdx = rescueText.lastIndexOf('}')
+                    val candidate = if (startIdx >= 0 && endIdx > startIdx) {
+                        rescueText.substring(startIdx, endIdx + 1)
+                    } else {
+                        rescueText
                     }
+                    // Validate JSON completeness before accepting
+                    JSONObject(candidate)
+                    rescueParsed = candidate
+                    break
+                } catch (re: CancellationException) {
+                    throw re
+                } catch (re: Exception) {
+                    if (isNonRetryableAuthError(re)) throw re
+                    Log.w(TAG, "Schema-free JSON rescue attempt ${attempt + 1} failed", re)
+                    lastRescueErr = re
                 }
-                buffer.toString()
-            }.trim()
-            val startIdx = rescueText.indexOf('{')
-            val endIdx = rescueText.lastIndexOf('}')
-            if (startIdx >= 0 && endIdx > startIdx) {
-                rescueText.substring(startIdx, endIdx + 1)
-            } else {
-                rescueText
             }
+            rescueParsed ?: throw (lastRescueErr ?: e)
         }
         if (rawJson.isBlank()) {
             throw IllegalStateException("AI director returned an empty storyboard.")

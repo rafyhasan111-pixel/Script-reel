@@ -1000,8 +1000,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 "OpenAI account-e credits sesh (platform.openai.com/settings/organization/billing). Credits add korun, athoba 'Built-in AI' select korun."
             "overloaded" in lower || "high demand" in lower || "503" in lower || "429" in lower ->
                 "AI server ekhon busy ase (overloaded). Kichu second por abar 'Generate' e tap korun."
-            "something unexpected" in lower || "internal error" in lower ->
-                "Temporary AI server glitch hoyeche. Doya kore abar 'Generate' e tap korun."
+            "something unexpected" in lower || "internal error" in lower || "internal server" in lower ->
+                "AI server samoyik bhabe respond korte pareni (temporary glitch). 2–3 second por abar 'Generate' e tap korun, othoba script ektu chhoto kore try korun."
             "timed out" in lower || "deadline" in lower ->
                 "AI response time out hoyeche. Internet check kore abar try korun."
             else -> rawMsg

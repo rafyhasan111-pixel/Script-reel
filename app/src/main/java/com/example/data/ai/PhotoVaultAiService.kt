@@ -19,6 +19,7 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -27,7 +28,7 @@ private const val TAG = "PhotoVaultAiService"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
@@ -39,6 +40,12 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "rate limit",
     "too many requests",
     "deadline exceeded",
+    "something unexpected",
+    "internal error",
+    "internal server",
+    "try again later",
+    "busy",
+    "temporarily",
 )
 
 data class VaultPhotoAnalysis(
@@ -141,17 +148,48 @@ class PhotoVaultAiService {
         )
     }
 
+    private val rescueMatchModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+        )
+    }
+
+    private fun isNonRetryableAuthError(e: Exception): Boolean {
+        val message = buildString {
+            append(e.message.orEmpty())
+            append(' ')
+            append(e.cause?.message.orEmpty())
+        }.lowercase()
+        return "app check" in message ||
+            "api key" in message ||
+            "permission denied" in message ||
+            "unauthenticated" in message ||
+            NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
+    }
+
     private fun isTransientFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
+        if (isNonRetryableAuthError(e)) return false
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is ServerException) return true
+        val message = buildString {
+            append(e.message.orEmpty())
+            append(' ')
+            append(e.cause?.message.orEmpty())
+        }.lowercase()
+        if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
+        ) {
+            return true
         }
-        return false
+        val simpleName = e::class.java.simpleName.lowercase()
+        return "unknown" in simpleName ||
+            "unavailable" in simpleName ||
+            "timeout" in simpleName ||
+            "firebaseai" in simpleName
     }
 
     private suspend fun <T> runWithFallback(
@@ -159,18 +197,33 @@ class PhotoVaultAiService {
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T,
     ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        val attempts = listOf(
+            Triple("primary", primary, PRIMARY_TIMEOUT_MS),
+            Triple("fallback", fallback, FALLBACK_TIMEOUT_MS),
+            Triple("fallback-retry", fallback, FALLBACK_TIMEOUT_MS),
+        )
+        var lastError: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            val (label, model, timeoutMs) = attempt
+            try {
+                return withTimeout(timeoutMs) { block(model) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Attempt '$label' timed out after ${timeoutMs}ms", e)
+                lastError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNonRetryableAuthError(e)) throw e
+                Log.w(TAG, "Attempt '$label' failed (${e::class.java.simpleName}: ${e.message})", e)
+                if (!isTransientFailure(e) && index >= 1) throw e
+                lastError = e
+            }
+            if (index < attempts.lastIndex) {
+                delay(900L * (index + 1))
+            }
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        throw lastError ?: IllegalStateException("AI servers are currently busy. Please try again.")
     }
 
     /** Analyzes a single uploaded Gallery photo with Gemini Vision to generate searchable metadata. */
@@ -374,7 +427,7 @@ class PhotoVaultAiService {
         )
 
         val decisions = mutableMapOf<Int, BeatDecision>()
-        val chunkSize = 22
+        val chunkSize = 12
         for (start in allDrafts.indices step chunkSize) {
             val end = (start + chunkSize).coerceAtMost(allDrafts.size)
             val slice = allDrafts.subList(start, end)
@@ -415,16 +468,44 @@ class PhotoVaultAiService {
                 $beatBlock
             """.trimIndent()
 
-            val jsonText = runWithFallback(primaryMatchModel, fallbackMatchModel) { model ->
-                val sb = StringBuilder()
-                model.generateContentStream(promptText).collect { chunk ->
-                    sb.append(chunk.text.orEmpty())
+            val jsonText = try {
+                runWithFallback(primaryMatchModel, fallbackMatchModel) { model ->
+                    val sb = StringBuilder()
+                    model.generateContentStream(promptText).collect { chunk ->
+                        sb.append(chunk.text.orEmpty())
+                    }
+                    val result = sb.toString()
+                    if (result.isBlank()) throw IllegalStateException("Empty photo match stream")
+                    JSONObject(result)
+                    result
                 }
-                sb.toString()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNonRetryableAuthError(e)) throw e
+                Log.w(TAG, "Structured photo match failed for chunk $start..$end; trying schema-free JSON rescue", e)
+                runCatching {
+                    delay(1_000L)
+                    val rescuePrompt = promptText + "\n\nReturn ONLY valid JSON: {\"matches\":[{\"sceneIndex\":0,\"photoId\":\"...\",\"cameraMovement\":\"STATIC_HOLD|SLOW_ZOOM_IN|SLOW_ZOOM_OUT|DOLLY_LEFT|DOLLY_RIGHT|PAN_UP\",\"energyLevel\":5,\"transitionKind\":\"CROSS_DISSOLVE|SOFT_ZOOM_FLOW|WHIP_PAN\",\"reason\":\"...\"}]}"
+                    val raw = withTimeout(FALLBACK_TIMEOUT_MS) {
+                        val sb = StringBuilder()
+                        rescueMatchModel.generateContentStream(rescuePrompt).collect { chunk ->
+                            sb.append(chunk.text.orEmpty())
+                        }
+                        sb.toString().trim()
+                    }
+                    val s = raw.indexOf('{')
+                    val t = raw.lastIndexOf('}')
+                    if (s >= 0 && t > s) raw.substring(s, t + 1) else raw
+                }.getOrElse { rescueErr ->
+                    if (rescueErr is CancellationException) throw rescueErr
+                    Log.w(TAG, "Rescue photo match also hit transient error for chunk $start..$end; continuing gracefully", rescueErr)
+                    ""
+                }
             }
             if (jsonText.isBlank()) continue
 
-            val root = JSONObject(jsonText)
+            val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: continue
             val arr = root.optJSONArray("matches") ?: continue
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
