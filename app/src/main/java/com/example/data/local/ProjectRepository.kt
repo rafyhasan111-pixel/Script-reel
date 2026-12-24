@@ -19,6 +19,9 @@ import com.example.data.model.VoiceLanguageOption
 import com.example.data.model.VoicePersona
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import com.example.data.model.PhotoBeat
 
 class ProjectRepository(private val dao: ScriptReelDao) {
 
@@ -87,6 +90,7 @@ class ProjectRepository(private val dao: ScriptReelDao) {
                 backgroundSoundCueName = scene.backgroundSoundCue.name,
                 qcPassed = scene.qcPassed,
                 narrationEmotionName = scene.narrationEmotion.name,
+                photoBeatsJson = encodePhotoBeats(scene.photoBeats),
             )
         }
         dao.saveProjectWithScenes(projectEntity, sceneEntities)
@@ -169,7 +173,56 @@ private fun ProjectWithScenes.toDomain(): VideoProject {
                 qcPassed = entity.qcPassed,
                 narrationEmotion = runCatching { NarrationEmotion.valueOf(entity.narrationEmotionName) }
                     .getOrDefault(NarrationEmotion.SERIOUS),
+                photoBeats = decodePhotoBeats(entity.photoBeatsJson),
             )
         },
     )
+}
+
+private fun encodePhotoBeats(beats: List<PhotoBeat>): String {
+    if (beats.isEmpty()) return ""
+    val arr = JSONArray()
+    beats.forEach { b ->
+        arr.put(
+            JSONObject().apply {
+                put("phraseText", b.phraseText)
+                put("photoLocalPath", b.photoLocalPath)
+                put("startFraction", b.startFraction.toDouble())
+                put("endFraction", b.endFraction.toDouble())
+                put("cameraMovement", b.cameraMovement.name)
+                put("energyLevel", b.energyLevel)
+                put("transitionKind", b.transitionKind)
+                put("reason", b.reason)
+            }
+        )
+    }
+    return arr.toString()
+}
+
+private fun decodePhotoBeats(raw: String): List<PhotoBeat> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val path = obj.optString("photoLocalPath", "")
+                if (path.isBlank()) continue
+                add(
+                    PhotoBeat(
+                        phraseText = obj.optString("phraseText", ""),
+                        photoLocalPath = path,
+                        startFraction = obj.optDouble("startFraction", 0.0).toFloat().coerceIn(0f, 1f),
+                        endFraction = obj.optDouble("endFraction", 1.0).toFloat().coerceIn(0f, 1f),
+                        cameraMovement = runCatching {
+                            CameraMovement.valueOf(obj.optString("cameraMovement", CameraMovement.SLOW_ZOOM_IN.name))
+                        }.getOrDefault(CameraMovement.SLOW_ZOOM_IN),
+                        energyLevel = obj.optInt("energyLevel", 5).coerceIn(1, 10),
+                        transitionKind = obj.optString("transitionKind", "CROSS_DISSOLVE"),
+                        reason = obj.optString("reason", ""),
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
 }

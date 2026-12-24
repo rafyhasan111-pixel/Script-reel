@@ -1621,7 +1621,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 3,
                         totalSteps = 4,
-                        label = "AI is picking the best photos from your Photo Vault…",
+                        label = "AI is splitting phrases & blending your photos seamlessly…",
                         progress = 0.78f,
                     )
                     applyVaultPhotoMatches(voicedScenes)
@@ -1826,7 +1826,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _generationState.value = GenerationState.Processing(
                         stepIndex = 2,
                         totalSteps = 4,
-                        label = "AI is picking the best photos from your Photo Vault…",
+                        label = "AI is splitting phrases & blending your photos seamlessly…",
                         progress = 0.50f,
                     )
                     applyVaultPhotoMatches(plan.scenes)
@@ -2412,20 +2412,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (available.isEmpty()) {
             throw IllegalStateException("Your Photo Vault is empty. Upload photos in the Photos tab first.")
         }
-        val byId = available.associateBy { it.id }
-        val matches = photoVaultAiService.matchPhotosToScenes(scenes, available)
-        return scenes.mapIndexed { idx, scene ->
-            val match = matches[idx]
-            val photo = match?.photoId?.let { byId[it] } ?: available[idx % available.size]
-            scene.copy(
-                clipLocalPath = photo.localPath,
-                clipThumbnailUrl = null,
-                clipIsVideo = false,
-                recommendedVisualType = SceneVisualType.REAL_CLIP,
-                cameraMovement = match?.cameraMovement ?: scene.cameraMovement,
-                energyLevel = match?.energyLevel ?: scene.energyLevel,
-                visualReason = match?.reason ?: "Matched from your Photo Vault: ${photo.title}",
-            )
-        }
+        return photoVaultAiService.matchPhotoBeatsToScenes(scenes, available)
     }
 }

@@ -141,11 +141,16 @@ class Mp4Exporter(
                     activeFrames.forEach { bmp ->
                         if (!bmp.isRecycled) bmp.recycle()
                     }
-                    activeFrames = clipMatcherService.loadFramesForScene(
-                        localPath = scene.clipLocalPath,
-                        userPickedUri = scene.userPickedUri,
-                        frameCount = 16,
-                    )
+                    activeFrames = if (scene.photoBeats.isNotEmpty()) {
+                        // SeamlessPhotoReelRenderer loads and LRU-caches multi-beat photos directly.
+                        emptyList()
+                    } else {
+                        clipMatcherService.loadFramesForScene(
+                            localPath = scene.clipLocalPath,
+                            userPickedUri = scene.userPickedUri,
+                            frameCount = 16,
+                        )
+                    }
                     loadedSceneIdx = activeSceneIdx
                 }
 
@@ -171,6 +176,7 @@ class Mp4Exporter(
                         headerSubtitle = project.headerSubtitle,
                         showCaptions = project.showCaptions,
                         lyricsMode = project.hasLyricsMode,
+                        prevSceneLastBeat = scenes.getOrNull(activeSceneIdx - 1)?.photoBeats?.lastOrNull(),
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)

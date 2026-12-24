@@ -542,6 +542,18 @@ data class SceneItem(
     val backgroundSoundCue: BackgroundSoundCue = BackgroundSoundCue.DARK_DRONE,
     val qcPassed: Boolean = true,
     val narrationEmotion: NarrationEmotion = NarrationEmotion.SERIOUS,
+    val photoBeats: List<PhotoBeat> = emptyList(),
+)
+
+data class PhotoBeat(
+    val phraseText: String,
+    val photoLocalPath: String,
+    val startFraction: Float,
+    val endFraction: Float,
+    val cameraMovement: CameraMovement = CameraMovement.SLOW_ZOOM_IN,
+    val energyLevel: Int = 5,
+    val transitionKind: String = "CROSS_DISSOLVE",
+    val reason: String = "",
 )
 
 data class VideoProject(

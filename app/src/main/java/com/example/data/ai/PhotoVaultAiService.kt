@@ -88,6 +88,10 @@ class PhotoVaultAiService {
                             description = "Smart zoom/motion direction for this photo and narration line: STATIC_HOLD (NO zoom — use for photos with text/documents/logos, tight portraits/close-ups, or calm solemn truth), SLOW_ZOOM_IN (focus/tension/reveal/climax), SLOW_ZOOM_OUT (big picture/conclusion/relief), DOLLY_LEFT or DOLLY_RIGHT (storytelling movement/journey), PAN_UP (hope/power/rising ambition)",
                         ),
                         "energyLevel" to Schema.integer(description = "Motion speed/zoom strength from 1 (very gentle or still) to 10 (dramatic intense push-in)"),
+                        "transitionKind" to Schema.enumeration(
+                            values = listOf("CROSS_DISSOLVE", "SOFT_ZOOM_FLOW", "WHIP_PAN"),
+                            description = "How this photo blends seamlessly from the previous photo: CROSS_DISSOLVE (invisible silky cinema dissolve for emotional/calm lines), SOFT_ZOOM_FLOW (flowing push-through blend for tension/reveals), WHIP_PAN (fast directional motion blend for punchy short keyword cuts)",
+                        ),
                         "reason" to Schema.string(description = "Short 4 to 8 word reason why this photo and zoom/no-zoom choice fit this line"),
                     ),
                 ),
@@ -105,7 +109,7 @@ class PhotoVaultAiService {
     private fun matchConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = matchSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 8192
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
@@ -208,22 +212,147 @@ class PhotoVaultAiService {
         return VaultPhotoAnalysis(title = title, caption = caption, tags = tags, mood = mood)
     }
 
+    private data class PhraseBeatDraft(
+        val sceneIdx: Int,
+        val globalBeatIdx: Int,
+        val phraseText: String,
+        val startFraction: Float,
+        val endFraction: Float,
+        val sceneEmotion: String,
+        val beatRole: String,
+    )
+
     /**
-     * Given a storyboard's scenes (in any language — Bengali, English, etc.) and the user's saved
-     * Photo Vault, selects the best-matching photoId for every scene with minimal repetition.
+     * Splits a spoken scene narration into fast, natural short phrase/clause beats (~1.6s–3.4s each)
+     * so photos change dynamically on short clauses & key words while voiceover plays continuously.
      */
-    suspend fun matchPhotosToScenes(
+    private fun splitSceneIntoMicroBeats(scene: SceneItem, sceneIdx: Int, startGlobalIdx: Int): List<PhraseBeatDraft> {
+        val text = scene.narrationText.trim()
+        if (text.isBlank()) {
+            return listOf(
+                PhraseBeatDraft(
+                    sceneIdx = sceneIdx,
+                    globalBeatIdx = startGlobalIdx,
+                    phraseText = scene.motionHeadline.ifBlank { "Scene ${sceneIdx + 1}" },
+                    startFraction = 0f,
+                    endFraction = 1f,
+                    sceneEmotion = scene.narrationEmotion.name,
+                    beatRole = scene.beatRole.name,
+                )
+            )
+        }
+
+        // First split cleanly on Bengali & English punctuation / major connectors
+        val clauseRegex = Regex("(?<=[।.,;!?—–:])\\s+|\\s+(?=(?:এবং|কিন্তু|তাই|আর|কারণ|যখন|তখন|তবে|যদি|অথবা|and|but|because|when|then|so|while|which|or)\\b)", RegexOption.IGNORE_CASE)
+        val rawClauses = text.split(clauseRegex).map { it.trim() }.filter { it.isNotBlank() }
+
+        // Ensure beats are punchy: break long clauses (> 6 words) into ~4-5 word visual phrases, merge tiny 1-word fragments
+        val maxWordsPerBeat = if (scene.durationMs >= 6500L) 5 else 6
+        val refined = mutableListOf<String>()
+        for (clause in rawClauses.ifEmpty { listOf(text) }) {
+            val words = clause.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (words.size <= maxWordsPerBeat) {
+                if (words.size == 1 && refined.isNotEmpty() && refined.last().split(Regex("\\s+")).size < 4) {
+                    refined[refined.lastIndex] = "${refined.last()} ${words[0]}"
+                } else {
+                    refined.add(clause)
+                }
+            } else {
+                var i = 0
+                while (i < words.size) {
+                    val remaining = words.size - i
+                    val take = when {
+                        remaining <= maxWordsPerBeat -> remaining
+                        remaining <= maxWordsPerBeat + 2 -> remaining / 2
+                        else -> 4
+                    }
+                    refined.add(words.subList(i, i + take).joinToString(" "))
+                    i += take
+                }
+            }
+        }
+
+        // Also enforce a target max ~3.4s per photo beat even for very slow narration
+        val maxBeatsAllowed = ((scene.durationMs / 1600L).toInt()).coerceIn(1, 10)
+        val finalPhrases = if (refined.size > maxBeatsAllowed) {
+            val merged = mutableListOf<String>()
+            val step = refined.size.toFloat() / maxBeatsAllowed.toFloat()
+            var prev = 0
+            for (b in 1..maxBeatsAllowed) {
+                val next = (b * step).toInt().coerceIn(prev + 1, refined.size)
+                merged.add(refined.subList(prev, next).joinToString(" "))
+                prev = next
+                if (prev >= refined.size) break
+            }
+            merged
+        } else {
+            refined
+        }
+
+        // Allocate time fractions proportionally to phrase length (chars + slight pause weight)
+        val weights = finalPhrases.map { maxOf(3, it.replace(Regex("\\s+"), "").length).toFloat() }
+        val totalW = weights.sum().coerceAtLeast(1f)
+        var cursor = 0f
+        return finalPhrases.mapIndexed { idx, phrase ->
+            val start = cursor
+            val end = if (idx == finalPhrases.lastIndex) 1f else (cursor + weights[idx] / totalW).coerceIn(start + 0.05f, 1f)
+            cursor = end
+            PhraseBeatDraft(
+                sceneIdx = sceneIdx,
+                globalBeatIdx = startGlobalIdx + idx,
+                phraseText = phrase,
+                startFraction = start,
+                endFraction = end,
+                sceneEmotion = scene.narrationEmotion.name,
+                beatRole = scene.beatRole.name,
+            )
+        }
+    }
+
+    /**
+     * Phrase-level AI photo matcher for seamless "one continuous motion video" output.
+     * Splits every sentence into short clauses/keywords and matches EVERY beat to the best
+     * photo from the user's Vault with smart zoom / no-zoom + silky cross-dissolve transitions.
+     */
+    suspend fun matchPhotoBeatsToScenes(
         scenes: List<SceneItem>,
         photos: List<VaultPhoto>,
-    ): Map<Int, VaultPhotoMatch> {
-        if (scenes.isEmpty() || photos.isEmpty()) return emptyMap()
+    ): List<SceneItem> {
+        if (scenes.isEmpty() || photos.isEmpty()) return scenes
         val validIds = photos.map { it.id }.toSet()
+        val byId = photos.associateBy { it.id }
 
-        // Single-photo vault shortcut: no need to waste an AI round trip when only 1 choice exists
+        // Build global micro-beat list across the entire script
+        val allDrafts = mutableListOf<PhraseBeatDraft>()
+        scenes.forEachIndexed { sIdx, scene ->
+            allDrafts.addAll(splitSceneIntoMicroBeats(scene, sIdx, allDrafts.size))
+        }
+
+        // Fast path if user only has 1 photo saved
         if (photos.size == 1) {
             val sole = photos.first()
-            return scenes.indices.associateWith { idx ->
-                VaultPhotoMatch(idx, sole.id, "Matched your saved photo: ${sole.title}")
+            val byScene = allDrafts.groupBy { it.sceneIdx }
+            return scenes.mapIndexed { sIdx, scene ->
+                val beats = byScene[sIdx].orEmpty().mapIndexed { bIdx, d ->
+                    com.example.data.model.PhotoBeat(
+                        phraseText = d.phraseText,
+                        photoLocalPath = sole.localPath,
+                        startFraction = d.startFraction,
+                        endFraction = d.endFraction,
+                        cameraMovement = if (bIdx % 3 == 2) CameraMovement.STATIC_HOLD else CameraMovement.SLOW_ZOOM_IN,
+                        energyLevel = 4,
+                        transitionKind = "CROSS_DISSOLVE",
+                        reason = "From your Photo Vault: ${sole.title}",
+                    )
+                }
+                scene.copy(
+                    clipLocalPath = sole.localPath,
+                    clipThumbnailUrl = null,
+                    clipIsVideo = false,
+                    photoBeats = beats,
+                    cameraMovement = beats.firstOrNull()?.cameraMovement ?: scene.cameraMovement,
+                    visualReason = "From your Photo Vault: ${sole.title}",
+                )
             }
         }
 
@@ -236,44 +365,54 @@ class PhotoVaultAiService {
             }
         }
 
-        val result = mutableMapOf<Int, VaultPhotoMatch>()
-        // Chunk large 5-10 min scripts safely (up to 16 scenes per call) to stay well inside token budgets
-        val chunkSize = 16
-        for (start in scenes.indices step chunkSize) {
-            val end = (start + chunkSize).coerceAtMost(scenes.size)
-            val slice = scenes.subList(start, end)
-            val sceneBlock = buildString {
-                slice.forEachIndexed { offset, scene ->
-                    val globalIdx = start + offset
+        data class BeatDecision(
+            val photoId: String,
+            val cameraMovement: CameraMovement,
+            val energyLevel: Int,
+            val transitionKind: String,
+            val reason: String,
+        )
+
+        val decisions = mutableMapOf<Int, BeatDecision>()
+        val chunkSize = 22
+        for (start in allDrafts.indices step chunkSize) {
+            val end = (start + chunkSize).coerceAtMost(allDrafts.size)
+            val slice = allDrafts.subList(start, end)
+            val prevPhotoId = decisions[start - 1]?.photoId.orEmpty()
+            val beatBlock = buildString {
+                slice.forEach { d ->
+                    val durMs = ((d.endFraction - d.startFraction) * scenes[d.sceneIdx].durationMs).toLong()
                     appendLine(
-                        "sceneIndex=$globalIdx | role=${scene.beatRole.name} | emotion=${scene.narrationEmotion.name} | " +
-                            "narration=\"${scene.narrationText.take(240)}\" | visualIntent=\"${scene.visualDescription.ifBlank { scene.aiImagePrompt }.take(200)}\""
+                        "sceneIndex=${d.globalBeatIdx} | durMs=$durMs | role=${d.beatRole} | emotion=${d.sceneEmotion} | " +
+                            "phrase=\"${d.phraseText.take(160)}\""
                     )
                 }
             }
-            val prevPhotoId = result[start - 1]?.photoId.orEmpty()
+
             val promptText = """
-                You are an expert cinematic video editor matching a creator's personal Gallery photo library to every scene of a video script (the narration may be Bengali, English, or any language).
-                Choose the MOST semantically and emotionally appropriate photoId from the Photo Vault for EACH sceneIndex below, AND decide whether that photo should ZOOM/MOVE or stay COMPLETELY STILL (STATIC_HOLD) based on both the script line and the photo's content.
-                Rules:
-                - ONLY use exact photoId values listed in the Photo Vault.
-                - Understand the meaning and emotion of the narration line (not just literal words).
-                - Maximize variety: avoid reusing the same photo back-to-back unless no other photo fits at all${if (prevPhotoId.isNotBlank()) " (the previous scene used \"$prevPhotoId\")" else ""}.
-                - Smart Zoom / No-Zoom rules:
-                  * Choose STATIC_HOLD (no zoom at all!) when the photo contains readable text, screenshots, quotes, documents, logos, tight face close-ups, or when the narration is calm/solemn/reflective truth that benefits from stillness.
-                  * Choose SLOW_ZOOM_IN when the line is a hook, secret, tension, warning, emotional focus, or dramatic reveal.
-                  * Choose SLOW_ZOOM_OUT when zooming back to show big-picture context, closure, sadness, or wide scenery.
-                  * Choose DOLLY_LEFT or DOLLY_RIGHT for movement, progression, timelines, or storytelling transitions.
-                  * Choose PAN_UP for ambition, growth, victory, tall buildings/mountains, or rising hope.
-                - Vary cameraMovement naturally across consecutive scenes; never zoom every single photo identically.
-                - Return energyLevel 1-10 (1-3 for subtle/still, 4-6 for smooth cinematic glide, 7-10 for dramatic push-in).
-                - Return a concise 4-8 word reason in English explaining the photo & motion choice.
+                You are a master film editor creating ONE seamless, flowing motion video from a creator's personal Gallery photos.
+                The script is broken into SHORT phrase/keyword beats (each 1.5s-3.5s long) so photos shift naturally with the spoken words instead of sitting still too long.
+                The narration may be Bengali, Banglish, or English — understand the deep meaning, emotion, metaphors, and imagery of EVERY short phrase!
+                For EACH sceneIndex (beat) below:
+                1. Pick the BEST semantically & emotionally matching photoId from the PHOTO VAULT (strictly use ONLY listed IDs).
+                2. Strongly avoid repeating the exact same photo back-to-back${if (prevPhotoId.isNotBlank()) " (the previous beat used \"$prevPhotoId\")" else ""}. Try to use the full variety of matching photos across the video!
+                3. Smart Zoom / No-Zoom rules:
+                   - STATIC_HOLD (NO zoom at all!): when the photo has readable text/quotes/screenshots/logos, tight face portraits, or the phrase is a calm solemn truth.
+                   - SLOW_ZOOM_IN: focus, tension, hook, reveal, intense keyword.
+                   - SLOW_ZOOM_OUT: big picture, release, reflection, ending.
+                   - DOLLY_LEFT / DOLLY_RIGHT: story motion, change, journey, contrast.
+                   - PAN_UP: growth, power, ambition, rising hope.
+                4. Choose transitionKind to make separate photos blend like ONE continuous motion video:
+                   - CROSS_DISSOLVE (invisible silky cinema dissolve — best for emotional/smooth lines)
+                   - SOFT_ZOOM_FLOW (zoom-through blend — best for tension/reveal transitions)
+                   - WHIP_PAN (fast directional blur glide — best for energetic short keyword beats)
+                5. Return energyLevel 1-10 (1-3 subtle/still, 4-6 silky glide, 7-10 intense push) and a 4-8 word reason.
 
                 PHOTO VAULT:
                 $photoCatalog
 
-                SCENES TO MATCH:
-                $sceneBlock
+                SHORT PHRASE / KEYWORD BEATS TO MATCH:
+                $beatBlock
             """.trimIndent()
 
             val jsonText = runWithFallback(primaryMatchModel, fallbackMatchModel) { model ->
@@ -286,42 +425,66 @@ class PhotoVaultAiService {
             if (jsonText.isBlank()) continue
 
             val root = JSONObject(jsonText)
-            val matchesArr = root.optJSONArray("matches") ?: continue
-            for (i in 0 until matchesArr.length()) {
-                val item = matchesArr.optJSONObject(i) ?: continue
-                val sceneIdx = item.optInt("sceneIndex", -1)
+            val arr = root.optJSONArray("matches") ?: continue
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val beatIdx = item.optInt("sceneIndex", -1)
                 val photoId = item.optString("photoId", "").trim()
                 val rawMove = item.optString("cameraMovement", CameraMovement.SLOW_ZOOM_IN.name).trim()
                 val move = runCatching { CameraMovement.valueOf(rawMove) }.getOrDefault(CameraMovement.SLOW_ZOOM_IN)
                 val energy = item.optInt("energyLevel", if (move == CameraMovement.STATIC_HOLD) 2 else 5).coerceIn(1, 10)
-                val reason = item.optString("reason", "Matched to narration meaning").trim()
-                if (sceneIdx in start until end && photoId in validIds) {
-                    result[sceneIdx] = VaultPhotoMatch(
-                        sceneIndex = sceneIdx,
+                val transition = item.optString("transitionKind", "CROSS_DISSOLVE").trim()
+                    .takeIf { it in setOf("CROSS_DISSOLVE", "SOFT_ZOOM_FLOW", "WHIP_PAN") } ?: "CROSS_DISSOLVE"
+                val reason = item.optString("reason", "Matched to phrase meaning").trim()
+                if (beatIdx in start until end && photoId in validIds) {
+                    decisions[beatIdx] = BeatDecision(
                         photoId = photoId,
-                        reason = reason.ifBlank { "AI matched your photo" },
                         cameraMovement = move,
                         energyLevel = energy,
+                        transitionKind = transition,
+                        reason = reason.ifBlank { "AI matched phrase" },
                     )
                 }
             }
         }
 
-        // Fill any missing scene indexes strictly from real photos in the vault avoiding back-to-back repeats
-        for (idx in scenes.indices) {
-            if (idx !in result) {
-                val prevId = result[idx - 1]?.photoId
-                val fallbackPhoto = photos.firstOrNull { it.id != prevId } ?: photos[idx % photos.size]
-                val scene = scenes[idx]
-                result[idx] = VaultPhotoMatch(
-                    sceneIndex = idx,
-                    photoId = fallbackPhoto.id,
-                    reason = "From your Photo Vault: ${fallbackPhoto.title}",
-                    cameraMovement = scene.cameraMovement,
-                    energyLevel = scene.energyLevel,
+        // Convert global beat decisions back onto each scene's photoBeats list
+        val draftsByScene = allDrafts.groupBy { it.sceneIdx }
+        var lastUsedPhotoId: String? = null
+        return scenes.mapIndexed { sIdx, scene ->
+            val drafts = draftsByScene[sIdx].orEmpty()
+            val beats = drafts.mapIndexed { bIdx, d ->
+                val dec = decisions[d.globalBeatIdx]
+                val chosenPhoto = dec?.photoId?.let { byId[it] } ?: run {
+                    // Fallback picks a different photo than the immediately preceding beat
+                    photos.firstOrNull { it.id != lastUsedPhotoId } ?: photos[d.globalBeatIdx % photos.size]
+                }
+                lastUsedPhotoId = chosenPhoto.id
+                com.example.data.model.PhotoBeat(
+                    phraseText = d.phraseText,
+                    photoLocalPath = chosenPhoto.localPath,
+                    startFraction = d.startFraction,
+                    endFraction = d.endFraction,
+                    cameraMovement = dec?.cameraMovement ?: if (bIdx % 3 == 2) CameraMovement.STATIC_HOLD else CameraMovement.SLOW_ZOOM_IN,
+                    energyLevel = dec?.energyLevel ?: 5,
+                    transitionKind = dec?.transitionKind ?: "CROSS_DISSOLVE",
+                    reason = dec?.reason ?: "Vault match: ${chosenPhoto.title}",
                 )
             }
+            val lead = beats.firstOrNull()
+            scene.copy(
+                clipLocalPath = lead?.photoLocalPath ?: scene.clipLocalPath,
+                clipThumbnailUrl = null,
+                clipIsVideo = false,
+                photoBeats = beats,
+                cameraMovement = lead?.cameraMovement ?: scene.cameraMovement,
+                energyLevel = lead?.energyLevel ?: scene.energyLevel,
+                visualReason = if (beats.size > 1) {
+                    "${beats.size} seamless photo cuts synced to phrases"
+                } else {
+                    lead?.reason ?: scene.visualReason
+                },
+            )
         }
-        return result
     }
 }

@@ -87,6 +87,7 @@ data class SceneEntity(
     val backgroundSoundCueName: String = "DARK_DRONE",
     val qcPassed: Boolean = true,
     val narrationEmotionName: String = "SERIOUS",
+    val photoBeatsJson: String = "",
 )
 
 data class ProjectWithScenes(
@@ -170,7 +171,7 @@ interface VaultPhotoDao {
 
 @Database(
     entities = [ProjectEntity::class, SceneEntity::class, VaultPhotoEntity::class],
-    version = 10,
+    version = 11,
     exportSchema = false,
 )
 abstract class ScriptReelDatabase : RoomDatabase() {
@@ -312,6 +313,14 @@ abstract class ScriptReelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE scenes ADD COLUMN photoBeatsJson TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ScriptReelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -329,6 +338,7 @@ abstract class ScriptReelDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
+                        MIGRATION_10_11,
                     )
                     .build()
                     .also { INSTANCE = it }

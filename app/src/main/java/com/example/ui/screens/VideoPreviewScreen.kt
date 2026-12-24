@@ -167,7 +167,7 @@ fun VideoPreviewScreen(
         }
         windowIndices.forEach { idx ->
             val scene = scenesList[idx]
-            if (!sceneFramesMap.containsKey(scene.id)) {
+            if (scene.photoBeats.isEmpty() && !sceneFramesMap.containsKey(scene.id)) {
                 val frames = viewModel.clipMatcherService.loadFramesForScene(
                     localPath = scene.clipLocalPath,
                     userPickedUri = scene.userPickedUri,
@@ -433,6 +433,7 @@ fun VideoPreviewScreen(
                                             headerSubtitle = currentProject.headerSubtitle,
                                             showCaptions = currentProject.showCaptions,
                                             lyricsMode = currentProject.hasLyricsMode,
+                                            prevSceneLastBeat = scenes.getOrNull(computedSceneIdx - 1)?.photoBeats?.lastOrNull(),
                                         )
                                     }
                                 }

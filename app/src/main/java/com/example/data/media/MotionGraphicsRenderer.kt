@@ -42,12 +42,29 @@ object MotionGraphicsRenderer {
         headerSubtitle: String = "",
         showCaptions: Boolean = true,
         lyricsMode: Boolean = false,
+        prevSceneLastBeat: com.example.data.model.PhotoBeat? = null,
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
         val p = sceneProgress.coerceIn(0f, 1f)
+        if (scene.photoBeats.isNotEmpty()) {
+            SeamlessPhotoReelRenderer.drawSeamlessScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                prevSceneLastBeat = prevSceneLastBeat,
+                visualStyle = visualStyle,
+                p = p,
+                globalProgress = globalProgress,
+                sceneNumber = sceneNumber,
+                totalScenes = totalScenes,
+                showLyrics = showCaptions,
+            )
+            return
+        }
         if (lyricsMode) {
             drawAiStoryLyricsScene(
                 canvas = canvas,
