@@ -713,10 +713,14 @@ class VoiceoverSynthesizer(private val context: Context) {
                     start()
                 }
 
-                val collected = ArrayList<Short>(sampleRate * 4)
+                var pcmCapacity = maxOf(sampleRate * 16, 65_536)
+                var pcmBuf = ShortArray(pcmCapacity)
+                var pcmLen = 0
                 val info = MediaCodec.BufferInfo()
                 var sawInputEos = false
                 var sawOutputEos = false
+                var tempShorts = ShortArray(8_192)
+                var tempBytes = ByteArray(16_384)
 
                 while (!sawOutputEos) {
                     if (!sawInputEos) {
@@ -734,7 +738,7 @@ class VoiceoverSynthesizer(private val context: Context) {
                         }
                     }
 
-                    val outIdx = codec.dequeueOutputBuffer(info, 5_000L)
+                    val outIdx = codec.dequeueOutputBuffer(info, if (sawInputEos) 5_000L else 2_000L)
                     if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val outFmt = codec.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
@@ -748,18 +752,39 @@ class VoiceoverSynthesizer(private val context: Context) {
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
-                            val chunk = ByteArray(info.size)
-                            outBuf.get(chunk)
-                            val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
-                            val frameSize = channels * 2
-                            val frames = chunk.size / frameSize
-                            for (f in 0 until frames) {
-                                var sum = 0
-                                for (c in 0 until channels) {
-                                    sum += bb.getShort(f * frameSize + c * 2).toInt()
-                                }
-                                collected.add((sum / channels).toShort())
+                            if (tempBytes.size < info.size) {
+                                tempBytes = ByteArray(info.size)
                             }
+                            outBuf.get(tempBytes, 0, info.size)
+                            val shortCount = info.size / 2
+                            if (tempShorts.size < shortCount) {
+                                tempShorts = ShortArray(shortCount)
+                            }
+                            ByteBuffer.wrap(tempBytes, 0, shortCount * 2)
+                                .order(ByteOrder.LITTLE_ENDIAN)
+                                .asShortBuffer()
+                                .get(tempShorts, 0, shortCount)
+
+                            val frames = shortCount / channels
+                            if (pcmLen + frames > pcmCapacity) {
+                                var newCap = pcmCapacity * 2
+                                while (newCap < pcmLen + frames) newCap *= 2
+                                pcmBuf = pcmBuf.copyOf(newCap)
+                                pcmCapacity = newCap
+                            }
+                            if (channels == 1) {
+                                System.arraycopy(tempShorts, 0, pcmBuf, pcmLen, frames)
+                            } else {
+                                var srcIdx = 0
+                                for (f in 0 until frames) {
+                                    var sum = 0
+                                    for (c in 0 until channels) {
+                                        sum += tempShorts[srcIdx++].toInt()
+                                    }
+                                    pcmBuf[pcmLen + f] = (sum / channels).toShort()
+                                }
+                            }
+                            pcmLen += frames
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -768,7 +793,7 @@ class VoiceoverSynthesizer(private val context: Context) {
                     }
                 }
 
-                val srcPcm = ShortArray(collected.size) { collected[it] }
+                val srcPcm = if (pcmLen == pcmBuf.size) pcmBuf else pcmBuf.copyOf(pcmLen)
                 resampleMono(srcPcm, sampleRate, targetSampleRate)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed decoding audio file ${file.name}", e)
@@ -784,10 +809,15 @@ class VoiceoverSynthesizer(private val context: Context) {
             if (src.isEmpty() || srcRate <= 0 || srcRate == dstRate) return src
             val outCount = ((src.size.toLong() * dstRate) / srcRate).toInt().coerceAtLeast(1)
             val resampled = ShortArray(outCount)
-            val ratio = srcRate.toFloat() / dstRate.toFloat()
+            val ratio = srcRate.toDouble() / dstRate.toDouble()
+            val lastIdx = src.lastIndex
             for (i in 0 until outCount) {
-                val srcIdx = (i * ratio).toInt().coerceIn(0, src.size - 1)
-                resampled[i] = src[srcIdx]
+                val pos = i * ratio
+                val idx0 = pos.toInt().coerceIn(0, lastIdx)
+                val idx1 = (idx0 + 1).coerceAtMost(lastIdx)
+                val frac = pos - idx0
+                val v = src[idx0] + (src[idx1] - src[idx0]) * frac
+                resampled[i] = v.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
             return resampled
         }

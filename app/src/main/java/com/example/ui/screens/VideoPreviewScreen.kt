@@ -153,10 +153,23 @@ fun VideoPreviewScreen(
         return
     }
 
+    val isPodcastHostStyle = currentProject.visualStyle == com.example.data.model.VisualStyle.PODCAST_TALKING_HEAD
+    var presenterFramesReady by remember { mutableStateOf(com.example.data.media.PodcastPresenterEngine.isReady) }
+    var presenterPrepText by remember { mutableStateOf("Preparing host studio video…") }
+    LaunchedEffect(isPodcastHostStyle) {
+        if (isPodcastHostStyle && !presenterFramesReady) {
+            val ok = com.example.data.media.PodcastPresenterEngine.ensureFramesReady(context) { _, label ->
+                presenterPrepText = label
+            }
+            presenterFramesReady = ok
+        }
+    }
+
     // Load cached clip frames windowed around active scene to keep RAM low on long videos
     val sceneFramesMap = remember { mutableStateMapOf<String, List<Bitmap>>() }
     var activeSceneIdx by remember { mutableIntStateOf(0) }
-    LaunchedEffect(currentProject.scenes, activeSceneIdx) {
+    LaunchedEffect(currentProject.scenes, activeSceneIdx, isPodcastHostStyle) {
+        if (isPodcastHostStyle) return@LaunchedEffect
         val scenesList = currentProject.scenes
         val windowIndices = (maxOf(0, activeSceneIdx - 1)..minOf(scenesList.lastIndex, activeSceneIdx + 1)).toSet()
         val keepIds = windowIndices.map { scenesList[it].id }.toSet()
@@ -434,7 +447,30 @@ fun VideoPreviewScreen(
                                             showCaptions = currentProject.showCaptions,
                                             lyricsMode = currentProject.hasLyricsMode,
                                             prevSceneLastBeat = scenes.getOrNull(computedSceneIdx - 1)?.photoBeats?.lastOrNull(),
+                                            globalElapsedMs = playheadMs,
                                         )
+                                    }
+                                }
+                                if (isPodcastHostStyle && !presenterFramesReady) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.72f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = Color(0xFFA855F7),
+                                            )
+                                            Text(
+                                                text = presenterPrepText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White,
+                                            )
+                                        }
                                     }
                                 }
                             }

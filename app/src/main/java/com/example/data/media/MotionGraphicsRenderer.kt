@@ -43,12 +43,25 @@ object MotionGraphicsRenderer {
         showCaptions: Boolean = true,
         lyricsMode: Boolean = false,
         prevSceneLastBeat: com.example.data.model.PhotoBeat? = null,
+        globalElapsedMs: Long = 0L,
     ) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
         val p = sceneProgress.coerceIn(0f, 1f)
+        if (visualStyle == VisualStyle.PODCAST_TALKING_HEAD) {
+            PodcastPresenterEngine.drawPodcastPresenterScene(
+                canvas = canvas,
+                w = w,
+                h = h,
+                scene = scene,
+                sceneProgress = p,
+                globalElapsedMs = globalElapsedMs,
+                showCaptions = showCaptions,
+            )
+            return
+        }
         if (scene.photoBeats.isNotEmpty()) {
             SeamlessPhotoReelRenderer.drawSeamlessScene(
                 canvas = canvas,

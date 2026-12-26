@@ -333,6 +333,7 @@ enum class VisualStyle(
     val bgHex: Long,
     val isDarkFramed: Boolean = false,
 ) {
+    PODCAST_TALKING_HEAD("Podcast Host", 0xFF9333EA, 0xFFFFFFFF, 0xFF000000, isDarkFramed = true),
     DARK_BOX_EDITION("Dark Box", 0xFFD92B2B, 0xFFF0F0F0, 0xFF000000, isDarkFramed = true),
     DARK_VIRAL_FRAME("Viral Frame", 0xFFE5322D, 0xFFFFFFFF, 0xFF000000, isDarkFramed = true),
     TIKTOK_DARK_EDIT("Dark Edit", 0xFF38BDF8, 0xFFE5322D, 0xFF000000, isDarkFramed = true),
@@ -346,6 +347,7 @@ enum class VisualStyle(
 }
 
 enum class VisualSourceMode(val label: String, val subtitle: String) {
+    PRESENTER_VIDEO("Host Video", "Uses your bundled talking-head studio video"),
     AI_ART("AI Art", "Bespoke AI scenes + motion (no clips)"),
     MY_PHOTOS("My Photos", "AI picks best-matching photos from your Vault"),
     MOTION_ONLY("No Clips", "Pure animated motion graphics only"),
@@ -440,6 +442,14 @@ enum class VideoCategory(
         subtitle = "48 Laws style animated vector art, gold serif header & red-accent captions",
         defaultStyle = VisualStyle.VECTOR_NOIR_LAWS,
         defaultSource = VisualSourceMode.MOTION_ONLY,
+        defaultShowCaptions = true,
+    ),
+    PODCAST_AVATAR(
+        label = "Podcast Host",
+        shortTag = "HOST",
+        subtitle = "Your studio speaker video + black frame + purple word captions",
+        defaultStyle = VisualStyle.PODCAST_TALKING_HEAD,
+        defaultSource = VisualSourceMode.PRESENTER_VIDEO,
         defaultShowCaptions = true,
     ),
     WARM_EXPLAINER_REEL(

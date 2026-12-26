@@ -225,7 +225,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val isSceneUpdating: StateFlow<Boolean> = _isSceneUpdating.asStateFlow()
 
     init {
-        _savedCustomVoices.value = customVoiceStore.loadProfiles()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val loaded = customVoiceStore.loadProfiles()
+            _savedCustomVoices.value = loaded
+        }
     }
 
     val promptPresets: List<PromptPreset> = listOf(
@@ -504,6 +507,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 VideoCategory.PSYCHOLOGY_REEL -> VoicePersona.DARK_MYSTERIOUS_MALE
                 VideoCategory.DARK_TIKTOK_EDIT -> VoicePersona.DARK_MYSTERIOUS_MALE
                 VideoCategory.VECTOR_NOIR_LAWS -> VoicePersona.DARK_MYSTERIOUS_MALE
+                VideoCategory.PODCAST_AVATAR -> VoicePersona.DEEP_CINEMATIC_MALE
                 VideoCategory.WARM_EXPLAINER_REEL -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                 VideoCategory.MOTION_GRAPHICS -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                 VideoCategory.ANIMATION -> VoicePersona.EMOTIONAL_STORYTELLING_MALE
@@ -583,14 +587,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _visualStyle.value = style
         if (style.isDarkFramed) {
             val isPureVectorReel = style == VisualStyle.VECTOR_NOIR_LAWS || style == VisualStyle.WARM_EXPLAINER
-            _showCaptions.value = (style == VisualStyle.TIKTOK_DARK_EDIT || isPureVectorReel)
-            _enableAmbientMusic.value = true
-            _visualSourceMode.value = if (isPureVectorReel) VisualSourceMode.MOTION_ONLY else VisualSourceMode.AI_ART
-            _useAiGeneratedVisuals.value = !isPureVectorReel
+            val isPodcastHost = style == VisualStyle.PODCAST_TALKING_HEAD
+            _showCaptions.value = (style == VisualStyle.TIKTOK_DARK_EDIT || isPureVectorReel || isPodcastHost)
+            _enableAmbientMusic.value = !isPodcastHost
+            _visualSourceMode.value = when {
+                isPodcastHost -> VisualSourceMode.PRESENTER_VIDEO
+                isPureVectorReel -> VisualSourceMode.MOTION_ONLY
+                else -> VisualSourceMode.AI_ART
+            }
+            _useAiGeneratedVisuals.value = !isPureVectorReel && !isPodcastHost
             if (_activeCustomVoice.value == null) {
                 val suggested = when (style) {
                     VisualStyle.DARK_BOX_EDITION, VisualStyle.TIKTOK_DARK_EDIT, VisualStyle.VECTOR_NOIR_LAWS ->
                         VoicePersona.DARK_MYSTERIOUS_MALE
+                    VisualStyle.PODCAST_TALKING_HEAD ->
+                        VoicePersona.DEEP_CINEMATIC_MALE
                     VisualStyle.WARM_EXPLAINER ->
                         VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                     else -> VoicePersona.DEEP_CINEMATIC_MALE
@@ -1080,6 +1091,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         excludeUrls: MutableSet<String>,
         videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
     ): SceneItem {
+        // Bundled talking-head studio video mode: skip image/clip fetching for instant crisp output
+        if (visualSource == VisualSourceMode.PRESENTER_VIDEO || visualStyle == VisualStyle.PODCAST_TALKING_HEAD) {
+            return scene.copy(
+                clipLocalPath = null,
+                clipThumbnailUrl = null,
+                clipIsVideo = false,
+                recommendedVisualType = SceneVisualType.AI_ART,
+                visualReason = "Bundled talking-head studio host video",
+            )
+        }
+
         // Pure Motion / No-Clips mode: instant kinetic dark cinema graphics synced to voiceover
         if (visualSource == VisualSourceMode.MOTION_ONLY) {
             return scene.copy(
@@ -1097,7 +1119,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         val wantAiArt = when (visualSource) {
             VisualSourceMode.AI_ART -> true
-            VisualSourceMode.REAL_CLIPS, VisualSourceMode.MY_PHOTOS -> false
+            VisualSourceMode.REAL_CLIPS, VisualSourceMode.MY_PHOTOS, VisualSourceMode.PRESENTER_VIDEO -> false
             VisualSourceMode.SMART_MIX -> scene.recommendedVisualType == SceneVisualType.AI_ART
             VisualSourceMode.MOTION_ONLY -> true
         }
@@ -1612,13 +1634,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     chosenVisualSource
                 }
-                val effectiveStyle = if (
+                val effectiveStyle = when {
+                    effectiveSource == VisualSourceMode.PRESENTER_VIDEO -> VisualStyle.PODCAST_TALKING_HEAD
                     effectiveSource == VisualSourceMode.MY_PHOTOS &&
-                    (plan.resolvedVisualStyle == VisualStyle.VECTOR_NOIR_LAWS || plan.resolvedVisualStyle == VisualStyle.WARM_EXPLAINER)
-                ) {
-                    VisualStyle.DARK_BOX_EDITION
-                } else {
-                    plan.resolvedVisualStyle
+                        (plan.resolvedVisualStyle == VisualStyle.VECTOR_NOIR_LAWS || plan.resolvedVisualStyle == VisualStyle.WARM_EXPLAINER) ->
+                        VisualStyle.DARK_BOX_EDITION
+                    else -> plan.resolvedVisualStyle
                 }
                 val finalScenes = if (effectiveSource == VisualSourceMode.MY_PHOTOS) {
                     _generationState.value = GenerationState.Processing(
@@ -1634,6 +1655,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     for ((idx, scene) in voicedScenes.withIndex()) {
                         val pct = 0.58f + 0.34f * ((idx + 1).toFloat() / voicedScenes.size)
                         val stepVerb = when (effectiveSource) {
+                            VisualSourceMode.PRESENTER_VIDEO -> "Syncing host studio video"
                             VisualSourceMode.REAL_CLIPS -> "Matching clip"
                             VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
                             VisualSourceMode.AI_ART -> "Creating AI art"
@@ -1817,13 +1839,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     chosenVisualSource
                 }
-                val effectiveStyle = if (
+                val effectiveStyle = when {
+                    effectiveSource == VisualSourceMode.PRESENTER_VIDEO -> VisualStyle.PODCAST_TALKING_HEAD
                     effectiveSource == VisualSourceMode.MY_PHOTOS &&
-                    (plan.resolvedVisualStyle == VisualStyle.VECTOR_NOIR_LAWS || plan.resolvedVisualStyle == VisualStyle.WARM_EXPLAINER)
-                ) {
-                    VisualStyle.DARK_BOX_EDITION
-                } else {
-                    plan.resolvedVisualStyle
+                        (plan.resolvedVisualStyle == VisualStyle.VECTOR_NOIR_LAWS || plan.resolvedVisualStyle == VisualStyle.WARM_EXPLAINER) ->
+                        VisualStyle.DARK_BOX_EDITION
+                    else -> plan.resolvedVisualStyle
                 }
                 val enrichedWithClips = if (effectiveSource == VisualSourceMode.MY_PHOTOS) {
                     _generationState.value = GenerationState.Processing(
@@ -1839,6 +1860,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     for ((idx, scene) in plan.scenes.withIndex()) {
                         val pct = 0.30f + 0.35f * ((idx + 1).toFloat() / plan.scenes.size)
                         val stepVerb = when (effectiveSource) {
+                            VisualSourceMode.PRESENTER_VIDEO -> "Syncing host studio video"
                             VisualSourceMode.REAL_CLIPS -> "Matching documentary clip"
                             VisualSourceMode.MOTION_ONLY -> "Styling motion frame"
                             VisualSourceMode.AI_ART -> "Creating AI art"

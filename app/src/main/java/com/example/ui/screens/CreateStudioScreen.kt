@@ -242,6 +242,7 @@ fun CreateStudioScreen(
                                         VideoCategory.PSYCHOLOGY_REEL -> "Psychology Reel Studio"
                                         VideoCategory.DARK_TIKTOK_EDIT -> "Dark Edit Studio"
                                         VideoCategory.VECTOR_NOIR_LAWS -> "Noir Vector Studio"
+                                        VideoCategory.PODCAST_AVATAR -> "Podcast Host Studio"
                                         VideoCategory.WARM_EXPLAINER_REEL -> "Explainer Reel Studio"
                                     }
                                 },
@@ -979,6 +980,7 @@ fun CreateStudioScreen(
                         }
                         Text(
                             text = when (visualSourceMode) {
+                                VisualSourceMode.PRESENTER_VIDEO -> "Uses your bundled talking-head studio video on a pure black frame with purple word-by-word captions and your chosen voice."
                                 VisualSourceMode.AI_ART -> "Zero stock clips: generates custom dark editorial AI art per beat (uses rich animated motion graphics if offline)."
                                 VisualSourceMode.MY_PHOTOS -> "AI reads your script to pick the best photos, smart zoom / no-zoom motion, and live synced lyrics."
                                 VisualSourceMode.MOTION_ONLY -> "Zero clips & instant build: pure animated dark/kinetic motion graphics synced strictly to your script."
@@ -1383,6 +1385,7 @@ private fun VideoCategoryOptionCard(
         VideoCategory.PSYCHOLOGY_REEL -> Icons.Filled.Psychology
         VideoCategory.DARK_TIKTOK_EDIT -> Icons.Filled.Bolt
         VideoCategory.VECTOR_NOIR_LAWS -> Icons.Filled.AccountBalance
+        VideoCategory.PODCAST_AVATAR -> Icons.Filled.RecordVoiceOver
         VideoCategory.WARM_EXPLAINER_REEL -> Icons.Filled.Lightbulb
     }
     Surface(

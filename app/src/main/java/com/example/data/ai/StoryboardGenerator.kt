@@ -466,6 +466,8 @@ class StoryboardGenerator {
                     appendLine("Direct this script into a viral TikTok/Reels DARK PSYCHOLOGY EDIT with $targetSceneCount fast, moody visual cuts (2 to 3.5 seconds each!) covering EVERY sentence. Match the vibe of dark atmospheric anime/cinema psychology edits: glowing red eyes in shadow, lone figure under dark blue moonlight, red glowing clock silhouette, surreal floating eyes in dark water, dark mirror reflection, shadow figure in crimson corridor, crowd of red-blindfolded silhouettes with one figure breaking free.")
                 VideoCategory.VECTOR_NOIR_LAWS ->
                     appendLine("Direct this script into a sleek minimalist NOIR LAWS VECTOR REEL (like The 48 Laws of Power motion-graphic reels) with $targetSceneCount dramatic animated vector scenes. Give each beat a crisp English uppercase header in motionHeadline (e.g. 'LAW 1: NEVER OUTSHINE', 'LAW 3: CONCEAL INTENTIONS', 'LAW 33: FIND WEAKNESS') and keep narrationText punchy and suspenseful.")
+                VideoCategory.PODCAST_AVATAR ->
+                    appendLine("Direct this script into a high-retention PODCAST HOST TALKING-HEAD reel with $targetSceneCount crisp short beats (3 to 5 seconds each) covering EVERY sentence word-for-word so purple word-by-word captions stay tight and readable.")
                 VideoCategory.WARM_EXPLAINER_REEL ->
                     appendLine("Direct this script into a warm amber VECTOR EXPLAINER REEL with $targetSceneCount structured beats. Start with a bold hook, label each point clearly ('নাম্বার ১', 'নাম্বার ২', 'নাম্বার ৩' or short 2-3 word headline), and end with a memorable question CTA.")
                 VideoCategory.DOCUMENTARY ->
@@ -622,6 +624,9 @@ class StoryboardGenerator {
                     } else if (effectiveStyle == VisualStyle.DARK_VIRAL_FRAME) {
                         appendLine("2. projectTitle should be a short dramatic hook like 'The Laws - 7/48' or 'Power Rule - 1/5' (so the last number stands out in crimson red).")
                         appendLine("3. Cut into $sceneCount rapid visual beats (2.5 to 4.5 seconds each). Every aiImagePrompt MUST describe a dramatic chiaroscuro dark cinema film still (no text, moody shadows, crimson rim light, intense visual storytelling).")
+                    } else if (effectiveStyle == VisualStyle.PODCAST_TALKING_HEAD || videoCategory == VideoCategory.PODCAST_AVATAR) {
+                        appendLine("2. Write an authoritative, captivating podcast monologue in the target language (Bengali/Banglish or English): sharp opening hook, clear insight/story, psychological takeaway, and crisp closing line.")
+                        appendLine("3. Cut into $sceneCount short spoken beats (3 to 5 seconds per beat) so word-by-word purple subtitles stay punchy and readable beneath the talking-head host video.")
                     } else {
                         appendLine("2. Cut the documentary into $sceneCount fast, engaging visual beats (~4 to 7 seconds per clip for reels/shorts, ~6 to 10 seconds per clip for longer 2-5 min documentaries) where every visual strictly matches its narration.")
                     }
