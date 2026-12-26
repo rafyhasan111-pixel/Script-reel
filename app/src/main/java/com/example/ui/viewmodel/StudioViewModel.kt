@@ -495,6 +495,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _visualSourceMode.value = category.defaultSource
         _useAiGeneratedVisuals.value = category.defaultSource != VisualSourceMode.REAL_CLIPS
         _showCaptions.value = category.defaultShowCaptions
+        if (category == VideoCategory.PODCAST_AVATAR) {
+            _aspectRatio.value = AspectRatioOption.LANDSCAPE_16_9
+        }
         if (category != VideoCategory.DOCUMENTARY && _voiceEngineSettings.value.is48LawsCinematicMode) {
             _voiceEngineSettings.value = _voiceEngineSettings.value.copy(
                 is48LawsCinematicMode = false,
@@ -596,6 +599,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 else -> VisualSourceMode.AI_ART
             }
             _useAiGeneratedVisuals.value = !isPureVectorReel && !isPodcastHost
+            if (isPodcastHost) {
+                _aspectRatio.value = AspectRatioOption.LANDSCAPE_16_9
+            }
             if (_activeCustomVoice.value == null) {
                 val suggested = when (style) {
                     VisualStyle.DARK_BOX_EDITION, VisualStyle.TIKTOK_DARK_EDIT, VisualStyle.VECTOR_NOIR_LAWS ->

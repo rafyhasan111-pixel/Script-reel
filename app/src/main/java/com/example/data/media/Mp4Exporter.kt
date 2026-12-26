@@ -58,15 +58,16 @@ class Mp4Exporter(
 
         val width = project.aspectRatio.width
         val height = project.aspectRatio.height
-        val fps = EXPORT_FPS
+        val totalDurationMs = scenes.sumOf { it.durationMs }.coerceAtLeast(1000L)
+        val fps = if (totalDurationMs > 360_000L) 15 else EXPORT_FPS
+        val exportSampleRate = if (totalDurationMs > 180_000L) 24_000 else AUDIO_SAMPLE_RATE
 
         onProgress(0.14f, "Encoding voiceover audio track…")
-        val totalDurationMs = scenes.sumOf { it.durationMs }.coerceAtLeast(1000L)
-        val pcmBuffer = buildTimelinePcmAudio(project, sampleRate = AUDIO_SAMPLE_RATE)
+        val pcmBuffer = buildTimelinePcmAudio(project, sampleRate = exportSampleRate)
         val hasAudibleSignal = pcmBuffer.any { it > 40 || it < -40 }
-        val encodedAudio = encodePcmToAacWithFallback(pcmBuffer, hasAudibleSignal)
+        val encodedAudio = encodePcmToAacWithFallback(pcmBuffer, exportSampleRate, hasAudibleSignal)
         if (encodedAudio != null) {
-            Log.d(TAG, "Encoded ${encodedAudio.samples.size} AAC audio samples (audible=$hasAudibleSignal)")
+            Log.d(TAG, "Encoded ${encodedAudio.samples.size} AAC audio samples @ ${exportSampleRate}Hz (audible=$hasAudibleSignal)")
         } else {
             Log.w(TAG, "No AAC audio track produced; exporting video-only MP4")
         }
@@ -91,7 +92,7 @@ class Mp4Exporter(
 
         val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 2_800_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, if (width >= 1280 || height >= 1280) 3_200_000 else 2_800_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
@@ -350,12 +351,15 @@ class Mp4Exporter(
         return output
     }
 
-    private fun encodePcmToAacWithFallback(pcmSamples: ShortArray, hasAudibleSignal: Boolean): EncodedAudioTrack? {
+    private fun encodePcmToAacWithFallback(
+        pcmSamples: ShortArray,
+        sourceSampleRate: Int,
+        hasAudibleSignal: Boolean,
+    ): EncodedAudioTrack? {
         if (pcmSamples.isEmpty()) return null
-        // Try standard 44.1kHz mono AAC first, fall back to 48kHz / 24kHz if a device codec rejects 44.1kHz
-        val attempts = listOf(AUDIO_SAMPLE_RATE, 24_000)
+        val attempts = listOf(sourceSampleRate, 24_000).distinct()
         for (rate in attempts) {
-            val samples = if (rate == AUDIO_SAMPLE_RATE) pcmSamples else downsampleSimple(pcmSamples, AUDIO_SAMPLE_RATE, rate)
+            val samples = if (rate == sourceSampleRate) pcmSamples else downsampleSimple(pcmSamples, sourceSampleRate, rate)
             val track = encodePcmToAac(samples, rate, hasAudibleSignal)
             if (track != null && track.samples.isNotEmpty()) {
                 return track

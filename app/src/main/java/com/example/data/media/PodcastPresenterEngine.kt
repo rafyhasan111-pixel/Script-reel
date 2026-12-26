@@ -37,17 +37,17 @@ private const val TAG = "PodcastPresenterEngine"
  */
 object PodcastPresenterEngine {
 
-    private const val CACHE_DIR_NAME = "presenter_frames_v1"
-    private const val READY_FILE = "ready_v1.meta"
+    private const val CACHE_DIR_NAME = "presenter_frames_v2"
+    private const val READY_FILE = "ready_v2.meta"
     private const val VIDEO_FILE_NAME = "presenter_avatar_clip.mp4"
-    private const val FRAME_WIDTH = 720
-    private const val FRAME_HEIGHT = 405
+    private const val FRAME_WIDTH = 1280
+    private const val FRAME_HEIGHT = 720
     private const val TARGET_FPS = 10
     private const val LOOP_CROSSFADE_MS = 380L
     private const val DEFAULT_DURATION_MS = 7_900L
 
     private val extractMutex = Mutex()
-    private val bitmapCache = object : LruCache<Int, Bitmap>(18) {
+    private val bitmapCache = object : LruCache<Int, Bitmap>(10) {
         override fun sizeOf(key: Int, value: Bitmap): Int = 1
     }
 
@@ -65,9 +65,9 @@ object PodcastPresenterEngine {
         private set
 
     /**
-     * Copies the bundled MP4 to app storage (if missing) and extracts compact 720x405
-     * JPEG frames once on disk so both live preview and MP4 export render smoothly
-     * and identically without seeking overhead.
+     * Copies the bundled MP4 to app storage (if missing) and extracts compact 1280x720
+     * JPEG frames once on disk so both live preview and YouTube 16:9 MP4 export render
+     * smoothly, crisply, and identically with zero black borders.
      */
     suspend fun ensureFramesReady(
         context: Context,
@@ -80,6 +80,8 @@ object PodcastPresenterEngine {
             if (isReady && cachedFrameCount > 0 && framesDir?.exists() == true) {
                 return@withLock true
             }
+            // Clean up older low-res cache if present
+            runCatching { File(context.cacheDir, "presenter_frames_v1").deleteRecursively() }
             val dir = File(context.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
             val readyFile = File(dir, READY_FILE)
             if (readyFile.exists()) {
@@ -95,7 +97,7 @@ object PodcastPresenterEngine {
                 }
             }
 
-            onProgress?.invoke(0.05f, "Preparing host studio clip…")
+            onProgress?.invoke(0.05f, "Preparing HD host studio clip…")
             val videoFile = ensureVideoFile(context) ?: return@withLock false
 
             val retriever = MediaMetadataRetriever()
@@ -140,7 +142,7 @@ object PodcastPresenterEngine {
                     if (frameBmp != null) {
                         val outFile = File(dir, frameFileName(savedCount))
                         FileOutputStream(outFile).use { fos ->
-                            frameBmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                            frameBmp.compress(Bitmap.CompressFormat.JPEG, 84, fos)
                         }
                         frameBmp.recycle()
                         savedCount++
@@ -148,7 +150,7 @@ object PodcastPresenterEngine {
 
                     if (i % 6 == 0 || i == frameCount - 1) {
                         val pct = 0.08f + 0.90f * ((i + 1).toFloat() / frameCount)
-                        onProgress?.invoke(pct, "Caching host frames ${(pct * 100).toInt()}%…")
+                        onProgress?.invoke(pct, "Caching HD host frames ${(pct * 100).toInt()}%…")
                     }
                 }
 
@@ -213,10 +215,10 @@ object PodcastPresenterEngine {
     }
 
     /**
-     * Draws the full podcast presenter frame on pitch-black #000000 with:
-     * - Smoothly looped 16:9 host video (crossfaded across the wrap boundary)
+     * Draws the full-bleed talking-head presenter clip edge-to-edge with ZERO black bars:
+     * - Smoothly looped presenter video (crossfaded across the wrap boundary to match any voiceover length)
      * - Very subtle studio breathing motion
-     * - Signature bold white Bengali/English word-by-word captions with rounded purple active-word pill
+     * - Bold white Bengali/English word-by-word captions with rounded purple active-word pill
      */
     fun drawPodcastPresenterScene(
         canvas: Canvas,
@@ -228,42 +230,12 @@ object PodcastPresenterEngine {
         showCaptions: Boolean,
     ) {
         val minDim = min(w, h)
-        val isPortrait = h >= w * 1.15f
         val p = sceneProgress.coerceIn(0f, 1f)
 
-        // 1. Pure pitch-black podcast studio backdrop (#000000)
-        canvas.drawColor(Color.BLACK)
+        // Full-bleed canvas rect — ZERO black borders around the speaker video!
+        val frameRect = RectF(0f, 0f, w, h)
 
-        // 2. Centered crisp 16:9 talking-head frame geometry
-        val targetAspect = 16f / 9f
-        val frameW: Float
-        val frameH: Float
-        if (isPortrait) {
-            frameW = w
-            frameH = w / targetAspect
-        } else {
-            val canvasAspect = w / h.coerceAtLeast(1f)
-            if (canvasAspect > targetAspect) {
-                frameH = h
-                frameW = h * targetAspect
-            } else {
-                frameW = w
-                frameH = w / targetAspect
-            }
-        }
-        val frameTop = if (isPortrait) {
-            (h - frameH) * 0.48f
-        } else {
-            (h - frameH) * 0.50f
-        }
-        val frameRect = RectF(
-            (w - frameW) * 0.5f,
-            frameTop,
-            (w + frameW) * 0.5f,
-            frameTop + frameH,
-        )
-
-        // 3. Draw looping presenter frame with seamless wrap-around crossfade + gentle breathing scale
+        // Draw looping presenter frame with seamless wrap-around crossfade + gentle breathing scale
         val count = cachedFrameCount
         val duration = cachedDurationMs.coerceAtLeast(1000L)
         if (isReady && count > 0) {
@@ -272,9 +244,9 @@ object PodcastPresenterEngine {
             val idxA = pos.toInt().coerceIn(0, count - 1)
             val bmpA = loadCachedBitmap(idxA)
 
-            // Gentle cinematic breathing zoom (keeps face, mic & signs cleanly inside frame)
+            // Gentle cinematic breathing zoom (keeps face, mic & studio signs crisp and edge-to-edge)
             val breathPhase = (globalElapsedMs.toFloat() / 14_000f) * (2f * PI.toFloat())
-            val breathScale = 1.016f + 0.014f * sin(breathPhase)
+            val breathScale = 1.012f + 0.012f * sin(breathPhase)
 
             canvas.save()
             canvas.clipRect(frameRect)
@@ -297,39 +269,8 @@ object PodcastPresenterEngine {
                     )
                 }
             }
-
-            // Subtle dark edge feathering so the 16:9 frame merges smoothly into #000000
-            val topFadeH = frameRect.height() * 0.08f
-            canvas.drawRect(
-                frameRect.left,
-                frameRect.top,
-                frameRect.right,
-                frameRect.top + topFadeH,
-                Paint().apply {
-                    shader = LinearGradient(
-                        0f, frameRect.top, 0f, frameRect.top + topFadeH,
-                        intArrayOf(Color.argb(120, 0, 0, 0), Color.TRANSPARENT),
-                        null, Shader.TileMode.CLAMP,
-                    )
-                },
-            )
-            val bottomFadeH = frameRect.height() * 0.16f
-            canvas.drawRect(
-                frameRect.left,
-                frameRect.bottom - bottomFadeH,
-                frameRect.right,
-                frameRect.bottom,
-                Paint().apply {
-                    shader = LinearGradient(
-                        0f, frameRect.bottom - bottomFadeH, 0f, frameRect.bottom,
-                        intArrayOf(Color.TRANSPARENT, Color.argb(190, 0, 0, 0)),
-                        null, Shader.TileMode.CLAMP,
-                    )
-                },
-            )
             canvas.restore()
         } else {
-            // Clean dark studio placeholder while frames extract the very first time
             canvas.drawRect(
                 frameRect,
                 Paint().apply {
@@ -342,14 +283,9 @@ object PodcastPresenterEngine {
             )
         }
 
-        // 4. Signature bold word-by-word purple-pill captions (matches reference video)
+        // Bold word-by-word purple-pill captions in the lower-third YouTube safe zone
         if (showCaptions && scene.narrationText.isNotBlank()) {
-            val captionCenterY = if (isPortrait) {
-                // Sitting boldly right on the lower edge of the 16:9 video frame
-                frameRect.bottom - minDim * 0.008f
-            } else {
-                frameRect.bottom - frameRect.height() * 0.12f
-            }
+            val captionCenterY = h * 0.87f
             drawPurplePillWordCaptions(
                 canvas = canvas,
                 w = w,

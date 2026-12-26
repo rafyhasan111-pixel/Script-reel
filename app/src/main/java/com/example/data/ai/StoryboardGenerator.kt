@@ -664,19 +664,19 @@ class StoryboardGenerator {
             .replace("৩", "3").replace("৪", "4").replace("৫", "5")
             .replace("৬", "6").replace("৭", "7").replace("৮", "8").replace("৯", "9")
 
-        val minRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min\.?|মিনিটের|মিনিট|মিঃ)""")
+        val minRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min\.?|miniter|minit|মিনিটের|মিনিট|মিঃ)""")
         minRegex.find(normalized)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { mins ->
-            return (mins * 60f).toInt().coerceIn(15, 600)
+            return (mins * 60f).toInt().coerceIn(15, 900)
         }
         val secRegex = Regex("""(\d+)\s*(?:seconds?|secs?|sec\.?|সেকেন্ডের|সেকেন্ড)""")
         secRegex.find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { secs ->
-            return secs.coerceIn(15, 600)
+            return secs.coerceIn(15, 900)
         }
         return null
     }
 
     /**
-     * Produces 4–10+ minute long videos reliably by splitting into balanced chapters
+     * Produces 4–15 minute long YouTube videos reliably by splitting into balanced chapters
      * and generating each chapter sequentially (avoiding single-call JSON truncation).
      */
     suspend fun generateLongVoiceDrivenStoryboard(
@@ -689,11 +689,13 @@ class StoryboardGenerator {
         videoCategory: VideoCategory = VideoCategory.DOCUMENTARY,
         onChapterProgress: (chapterIndex: Int, totalChapters: Int, chapterTitle: String) -> Unit = { _, _, _ -> },
     ): StoryboardPlan {
-        val safeTotal = targetSeconds.coerceIn(240, 600)
+        val safeTotal = targetSeconds.coerceIn(240, 900)
         val chapterCount = when {
             safeTotal <= 330 -> 3
             safeTotal <= 480 -> 4
-            else -> 5
+            safeTotal <= 630 -> 5
+            safeTotal <= 780 -> 6
+            else -> 7
         }
         val baseSecPerChapter = safeTotal / chapterCount
         val auto48Laws = videoCategory == VideoCategory.DOCUMENTARY && detectPower48Laws(topicPrompt)

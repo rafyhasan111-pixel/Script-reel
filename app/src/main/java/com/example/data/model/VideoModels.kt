@@ -30,6 +30,8 @@ enum class VideoDurationTarget(
     MINUTES_5("5m", 300, "24 to 30"),
     MINUTES_7("7m", 420, "32 to 42"),
     MINUTES_10("10m", 600, "42 to 54"),
+    MINUTES_12("12m", 720, "50 to 65"),
+    MINUTES_15("15m", 900, "62 to 80"),
 }
 
 enum class VoiceToneStyle(
@@ -447,7 +449,7 @@ enum class VideoCategory(
     PODCAST_AVATAR(
         label = "Podcast Host",
         shortTag = "HOST",
-        subtitle = "Your studio speaker video + black frame + purple word captions",
+        subtitle = "Full-bleed 16:9 YouTube host video (no black bars), looped to match voice length",
         defaultStyle = VisualStyle.PODCAST_TALKING_HEAD,
         defaultSource = VisualSourceMode.PRESENTER_VIDEO,
         defaultShowCaptions = true,

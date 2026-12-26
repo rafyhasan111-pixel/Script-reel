@@ -980,7 +980,7 @@ fun CreateStudioScreen(
                         }
                         Text(
                             text = when (visualSourceMode) {
-                                VisualSourceMode.PRESENTER_VIDEO -> "Uses your bundled talking-head studio video on a pure black frame with purple word-by-word captions and your chosen voice."
+                                VisualSourceMode.PRESENTER_VIDEO -> "Full-bleed 16:9 YouTube host video with zero black bars, looped automatically to match your exact voiceover length (supports up to 15 min)."
                                 VisualSourceMode.AI_ART -> "Zero stock clips: generates custom dark editorial AI art per beat (uses rich animated motion graphics if offline)."
                                 VisualSourceMode.MY_PHOTOS -> "AI reads your script to pick the best photos, smart zoom / no-zoom motion, and live synced lyrics."
                                 VisualSourceMode.MOTION_ONLY -> "Zero clips & instant build: pure animated dark/kinetic motion graphics synced strictly to your script."
