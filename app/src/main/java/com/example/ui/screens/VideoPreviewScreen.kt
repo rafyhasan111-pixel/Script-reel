@@ -154,14 +154,10 @@ fun VideoPreviewScreen(
     }
 
     val isPodcastHostStyle = currentProject.visualStyle == com.example.data.model.VisualStyle.PODCAST_TALKING_HEAD
-    var presenterFramesReady by remember { mutableStateOf(com.example.data.media.PodcastPresenterEngine.isReady) }
-    var presenterPrepText by remember { mutableStateOf("Preparing host studio video…") }
+    var presenterVideoFile by remember { mutableStateOf<File?>(null) }
     LaunchedEffect(isPodcastHostStyle) {
-        if (isPodcastHostStyle && !presenterFramesReady) {
-            val ok = com.example.data.media.PodcastPresenterEngine.ensureFramesReady(context) { _, label ->
-                presenterPrepText = label
-            }
-            presenterFramesReady = ok
+        if (isPodcastHostStyle && presenterVideoFile == null) {
+            presenterVideoFile = com.example.data.media.PodcastPresenterEngine.ensureVideoFileAsync(context)
         }
     }
 
@@ -427,48 +423,57 @@ fun VideoPreviewScreen(
                                     .coerceIn(0f, 1f)
                                 val frames = sceneFramesMap[activeScene.id].orEmpty()
 
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    drawIntoCanvas { canvas ->
-                                        MotionGraphicsRenderer.drawSceneFrame(
-                                            canvas = canvas.nativeCanvas,
-                                            width = size.width.toInt(),
-                                            height = size.height.toInt(),
-                                            scene = activeScene,
-                                            visualStyle = currentProject.visualStyle,
-                                            frames = frames,
-                                            sceneProgress = sceneProgress,
-                                            globalProgress = globalProgress,
-                                            sceneNumber = computedSceneIdx,
-                                            totalScenes = scenes.size,
-                                            isRealClipsFocus = !activeScene.clipLocalPath.isNullOrBlank() ||
-                                                !activeScene.userPickedUri.isNullOrBlank(),
-                                            headerTitle = currentProject.title,
-                                            headerSubtitle = currentProject.headerSubtitle,
-                                            showCaptions = currentProject.showCaptions,
-                                            lyricsMode = currentProject.hasLyricsMode,
-                                            prevSceneLastBeat = scenes.getOrNull(computedSceneIdx - 1)?.photoBeats?.lastOrNull(),
-                                            globalElapsedMs = playheadMs,
+                                if (isPodcastHostStyle) {
+                                    // Instant native 24fps hardware-decoded looping presenter video (zero frame caching wait!)
+                                    val hostFile = presenterVideoFile
+                                    if (hostFile != null) {
+                                        PresenterLoopVideoView(
+                                            videoFile = hostFile,
+                                            isPlaying = isPlaying,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black),
                                         )
                                     }
-                                }
-                                if (isPodcastHostStyle && !presenterFramesReady) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.72f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            CircularProgressIndicator(
-                                                color = Color(0xFFA855F7),
+                                    // Crisp transparent overlay for bold word-by-word purple-pill captions
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawIntoCanvas { canvas ->
+                                            com.example.data.media.PodcastPresenterEngine.drawCaptionsOverlay(
+                                                canvas = canvas.nativeCanvas,
+                                                w = size.width,
+                                                h = size.height,
+                                                scene = activeScene,
+                                                sceneProgress = sceneProgress,
+                                                showCaptions = currentProject.showCaptions,
                                             )
-                                            Text(
-                                                text = presenterPrepText,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White,
+                                        }
+                                    }
+                                } else {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawIntoCanvas { canvas ->
+                                            MotionGraphicsRenderer.drawSceneFrame(
+                                                canvas = canvas.nativeCanvas,
+                                                width = size.width.toInt(),
+                                                height = size.height.toInt(),
+                                                scene = activeScene,
+                                                visualStyle = currentProject.visualStyle,
+                                                frames = frames,
+                                                sceneProgress = sceneProgress,
+                                                globalProgress = globalProgress,
+                                                sceneNumber = computedSceneIdx,
+                                                totalScenes = scenes.size,
+                                                isRealClipsFocus = !activeScene.clipLocalPath.isNullOrBlank() ||
+                                                    !activeScene.userPickedUri.isNullOrBlank(),
+                                                headerTitle = currentProject.title,
+                                                headerSubtitle = currentProject.headerSubtitle,
+                                                showCaptions = currentProject.showCaptions,
+                                                lyricsMode = currentProject.hasLyricsMode,
+                                                prevSceneLastBeat = scenes.getOrNull(computedSceneIdx - 1)?.photoBeats?.lastOrNull(),
+                                                globalElapsedMs = playheadMs,
                                             )
                                         }
                                     }
@@ -1311,6 +1316,127 @@ private fun SceneEditorSheetContent(
 
         Spacer(modifier = Modifier.height(20.dp))
     }
+}
+
+@Composable
+private fun PresenterLoopVideoView(
+    videoFile: File,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val playerHolder = remember(videoFile.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
+    val playingState = androidx.compose.runtime.rememberUpdatedState(isPlaying)
+
+    DisposableEffect(videoFile.absolutePath) {
+        onDispose {
+            playerHolder.value?.let { mp ->
+                runCatching { if (mp.isPlaying) mp.stop() }
+                runCatching { mp.release() }
+            }
+            playerHolder.value = null
+        }
+    }
+
+    LaunchedEffect(isPlaying, playerHolder.value) {
+        val mp = playerHolder.value ?: return@LaunchedEffect
+        runCatching {
+            if (isPlaying && !mp.isPlaying) {
+                mp.start()
+            } else if (!isPlaying && mp.isPlaying) {
+                mp.pause()
+            }
+        }
+    }
+
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            android.view.TextureView(ctx).apply {
+                surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    private var videoW = 1280
+                    private var videoH = 720
+
+                    override fun onSurfaceTextureAvailable(
+                        surfaceTexture: android.graphics.SurfaceTexture,
+                        width: Int,
+                        height: Int,
+                    ) {
+                        val surface = android.view.Surface(surfaceTexture)
+                        val mp = MediaPlayer()
+                        try {
+                            mp.setSurface(surface)
+                            mp.setDataSource(videoFile.absolutePath)
+                            mp.setVolume(0f, 0f)
+                            mp.isLooping = true
+                            mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                videoW = vw
+                                videoH = vh
+                                applyCenterCropTransform(this@apply, videoW, videoH, this@apply.width, this@apply.height)
+                            }
+                            mp.setOnPreparedListener { prepared ->
+                                videoW = prepared.videoWidth.takeIf { it > 0 } ?: 1280
+                                videoH = prepared.videoHeight.takeIf { it > 0 } ?: 720
+                                applyCenterCropTransform(this@apply, videoW, videoH, this@apply.width, this@apply.height)
+                                playerHolder.value = prepared
+                                if (playingState.value) {
+                                    runCatching { prepared.start() }
+                                }
+                            }
+                            mp.prepareAsync()
+                        } catch (_: Exception) {
+                            runCatching { mp.release() }
+                            runCatching { surface.release() }
+                        }
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(
+                        surfaceTexture: android.graphics.SurfaceTexture,
+                        width: Int,
+                        height: Int,
+                    ) {
+                        applyCenterCropTransform(this@apply, videoW, videoH, width, height)
+                    }
+
+                    override fun onSurfaceTextureDestroyed(
+                        surfaceTexture: android.graphics.SurfaceTexture,
+                    ): Boolean {
+                        playerHolder.value?.let { mp ->
+                            runCatching { if (mp.isPlaying) mp.stop() }
+                            runCatching { mp.release() }
+                        }
+                        playerHolder.value = null
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(
+                        surfaceTexture: android.graphics.SurfaceTexture,
+                    ) = Unit
+                }
+            }
+        },
+    )
+}
+
+private fun applyCenterCropTransform(
+    textureView: android.view.TextureView,
+    videoWidth: Int,
+    videoHeight: Int,
+    viewWidth: Int,
+    viewHeight: Int,
+) {
+    if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
+    val scaleX = viewWidth.toFloat() / videoWidth.toFloat()
+    val scaleY = viewHeight.toFloat() / videoHeight.toFloat()
+    val maxScale = maxOf(scaleX, scaleY)
+    val matrix = android.graphics.Matrix().apply {
+        setScale(
+            (videoWidth * maxScale) / viewWidth.toFloat(),
+            (videoHeight * maxScale) / viewHeight.toFloat(),
+            viewWidth / 2f,
+            viewHeight / 2f,
+        )
+    }
+    textureView.setTransform(matrix)
 }
 
 private fun formatTimeMs(ms: Long): String {

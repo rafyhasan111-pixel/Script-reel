@@ -37,12 +37,12 @@ private const val TAG = "PodcastPresenterEngine"
  */
 object PodcastPresenterEngine {
 
-    private const val CACHE_DIR_NAME = "presenter_frames_v2"
-    private const val READY_FILE = "ready_v2.meta"
+    private const val CACHE_DIR_NAME = "presenter_frames_v3"
+    private const val READY_FILE = "ready_v3.meta"
     private const val VIDEO_FILE_NAME = "presenter_avatar_clip.mp4"
     private const val FRAME_WIDTH = 1280
     private const val FRAME_HEIGHT = 720
-    private const val TARGET_FPS = 10
+    private const val FALLBACK_FRAME_COUNT = 28
     private const val LOOP_CROSSFADE_MS = 380L
     private const val DEFAULT_DURATION_MS = 7_900L
 
@@ -80,15 +80,16 @@ object PodcastPresenterEngine {
             if (isReady && cachedFrameCount > 0 && framesDir?.exists() == true) {
                 return@withLock true
             }
-            // Clean up older low-res cache if present
+            // Clean up older slow caches if present
             runCatching { File(context.cacheDir, "presenter_frames_v1").deleteRecursively() }
+            runCatching { File(context.cacheDir, "presenter_frames_v2").deleteRecursively() }
             val dir = File(context.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
             val readyFile = File(dir, READY_FILE)
             if (readyFile.exists()) {
                 val parts = runCatching { readyFile.readText().trim().split(",") }.getOrNull()
                 val count = parts?.getOrNull(0)?.toIntOrNull() ?: 0
                 val dur = parts?.getOrNull(1)?.toLongOrNull() ?: DEFAULT_DURATION_MS
-                if (count >= 10 && File(dir, frameFileName(0)).exists()) {
+                if (count >= 8 && File(dir, frameFileName(0)).exists()) {
                     framesDir = dir
                     cachedFrameCount = count
                     cachedDurationMs = dur.coerceAtLeast(1000L)
@@ -109,53 +110,91 @@ object PodcastPresenterEngine {
                     ?.coerceAtLeast(1000L)
                     ?: DEFAULT_DURATION_MS
 
-                val frameCount = ((durationMs / 1000.0) * TARGET_FPS).toInt().coerceIn(24, 96)
-                val stepUs = (durationMs * 1000L) / frameCount
-
                 var savedCount = 0
-                for (i in 0 until frameCount) {
-                    val timeUs = (i * stepUs).coerceAtMost((durationMs - 40L).coerceAtLeast(0L) * 1000L)
-                    val frameBmp = try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                            retriever.getScaledFrameAtTime(
-                                timeUs,
-                                MediaMetadataRetriever.OPTION_CLOSEST,
-                                FRAME_WIDTH,
-                                FRAME_HEIGHT,
-                            )
-                        } else {
-                            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)?.let { raw ->
-                                if (raw.width != FRAME_WIDTH || raw.height != FRAME_HEIGHT) {
-                                    val scaled = Bitmap.createScaledBitmap(raw, FRAME_WIDTH, FRAME_HEIGHT, true)
-                                    if (scaled !== raw) raw.recycle()
-                                    scaled
-                                } else {
-                                    raw
-                                }
+
+                // Fast single-pass batched sequential decode on Android 9+ (API 28+)
+                // Avoids O(N^2) repeated keyframe seeks that stall on mid-range phones!
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val totalVideoFrames = retriever
+                        .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                        ?.toIntOrNull()
+                        ?.coerceAtLeast(0)
+                        ?: 0
+                    if (totalVideoFrames >= 24) {
+                        val stride = (totalVideoFrames / 64).coerceIn(2, 4)
+                        val batchSize = 12
+                        val bitmapParams = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            MediaMetadataRetriever.BitmapParams().apply {
+                                preferredConfig = Bitmap.Config.RGB_565
                             }
-                        }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Frame $i decode failed: ${e.message}")
-                        null
-                    }
+                        } else null
 
-                    if (frameBmp != null) {
-                        val outFile = File(dir, frameFileName(savedCount))
-                        FileOutputStream(outFile).use { fos ->
-                            frameBmp.compress(Bitmap.CompressFormat.JPEG, 84, fos)
-                        }
-                        frameBmp.recycle()
-                        savedCount++
-                    }
+                        var startIdx = 0
+                        while (startIdx < totalVideoFrames) {
+                            val count = minOf(batchSize, totalVideoFrames - startIdx)
+                            val batch = runCatching {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && bitmapParams != null) {
+                                    retriever.getFramesAtIndex(startIdx, count, bitmapParams)
+                                } else {
+                                    retriever.getFramesAtIndex(startIdx, count)
+                                }
+                            }.getOrNull()
 
-                    if (i % 6 == 0 || i == frameCount - 1) {
-                        val pct = 0.08f + 0.90f * ((i + 1).toFloat() / frameCount)
-                        onProgress?.invoke(pct, "Caching HD host frames ${(pct * 100).toInt()}%…")
+                            if (batch.isNullOrEmpty()) {
+                                break
+                            }
+                            batch.forEachIndexed { offset, bmp ->
+                                val globalIdx = startIdx + offset
+                                if (globalIdx % stride == 0) {
+                                    val outFile = File(dir, frameFileName(savedCount))
+                                    FileOutputStream(outFile).use { fos ->
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                                    }
+                                    savedCount++
+                                }
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                            startIdx += count
+                            val pct = 0.08f + 0.90f * (startIdx.toFloat() / totalVideoFrames).coerceIn(0f, 1f)
+                            onProgress?.invoke(pct, "Preparing host frames ${(pct * 100).toInt()}%…")
+                        }
                     }
                 }
 
+                // Time-bounded fallback for API < 28 or odd codecs where getFramesAtIndex isn't supported
                 if (savedCount < 8) {
-                    Log.e(TAG, "Insufficient host frames extracted: $savedCount")
+                    val deadlineMs = System.currentTimeMillis() + 10_000L
+                    val stepUs = (durationMs * 1000L) / FALLBACK_FRAME_COUNT
+                    for (i in 0 until FALLBACK_FRAME_COUNT) {
+                        if (System.currentTimeMillis() > deadlineMs && savedCount >= 8) break
+                        val timeUs = (i * stepUs).coerceAtMost((durationMs - 40L).coerceAtLeast(0L) * 1000L)
+                        val frameBmp = runCatching {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(
+                                    timeUs,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    FRAME_WIDTH,
+                                    FRAME_HEIGHT,
+                                )
+                            } else {
+                                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            }
+                        }.getOrNull()
+                        if (frameBmp != null) {
+                            val outFile = File(dir, frameFileName(savedCount))
+                            FileOutputStream(outFile).use { fos ->
+                                frameBmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                            }
+                            if (!frameBmp.isRecycled) frameBmp.recycle()
+                            savedCount++
+                        }
+                        val pct = 0.08f + 0.90f * ((i + 1).toFloat() / FALLBACK_FRAME_COUNT)
+                        onProgress?.invoke(pct, "Preparing host frames ${(pct * 100).toInt()}%…")
+                    }
+                }
+
+                if (savedCount < 1) {
+                    Log.e(TAG, "No host frames could be extracted")
                     return@withLock false
                 }
 
@@ -175,7 +214,15 @@ object PodcastPresenterEngine {
         }
     }
 
-    private fun ensureVideoFile(context: Context): File? {
+    /**
+     * Ensures the bundled 1.8MB host clip is copied to internal app storage and returns it
+     * immediately for zero-latency hardware video playback in live preview.
+     */
+    suspend fun ensureVideoFileAsync(context: Context): File? = withContext(Dispatchers.IO) {
+        ensureVideoFile(context)
+    }
+
+    fun ensureVideoFile(context: Context): File? {
         return runCatching {
             val dir = File(context.filesDir, "presenters").apply { mkdirs() }
             val outFile = File(dir, VIDEO_FILE_NAME)
@@ -284,17 +331,33 @@ object PodcastPresenterEngine {
         }
 
         // Bold word-by-word purple-pill captions in the lower-third YouTube safe zone
-        if (showCaptions && scene.narrationText.isNotBlank()) {
-            val captionCenterY = h * 0.87f
-            drawPurplePillWordCaptions(
-                canvas = canvas,
-                w = w,
-                centerY = captionCenterY,
-                minDim = minDim,
-                text = scene.narrationText,
-                p = p,
-            )
-        }
+        drawCaptionsOverlay(canvas, w, h, scene, p, showCaptions)
+    }
+
+    /**
+     * Draws ONLY the transparent word-by-word purple-pill caption overlay so VideoPreviewScreen
+     * can render them directly on top of a zero-latency hardware-decoded looping TextureView.
+     */
+    fun drawCaptionsOverlay(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        scene: SceneItem,
+        sceneProgress: Float,
+        showCaptions: Boolean,
+    ) {
+        if (!showCaptions || scene.narrationText.isBlank()) return
+        val minDim = min(w, h)
+        val p = sceneProgress.coerceIn(0f, 1f)
+        val captionCenterY = h * 0.87f
+        drawPurplePillWordCaptions(
+            canvas = canvas,
+            w = w,
+            centerY = captionCenterY,
+            minDim = minDim,
+            text = scene.narrationText,
+            p = p,
+        )
     }
 
     private fun drawBitmapCenterCropScaled(
