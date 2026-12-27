@@ -219,11 +219,12 @@ class VoiceoverSynthesizer(private val context: Context) {
             else -> "natural balanced documentary pace"
         }
         val pitchDesc = when {
-            speechPitch <= 0.86f -> "very deep bass-baritone chest register with warm studio microphone proximity resonance"
-            speechPitch <= 0.90f -> "deep low resonant register"
-            speechPitch <= 0.95f -> "low warm resonant register"
-            speechPitch >= 1.08f -> "brighter elevated register"
-            else -> "natural vocal register"
+            speechPitch <= 0.78f -> "extra deep, thick, heavy, booming bass male voice with strong chest resonance"
+            speechPitch <= 0.88f -> "very deep bass-baritone chest register with warm studio microphone proximity resonance"
+            speechPitch <= 0.96f -> "low warm resonant register"
+            speechPitch >= 1.25f -> "thin, sharp, bright, light high-pitched youthful voice"
+            speechPitch >= 1.10f -> "lighter, brighter, crisper higher vocal register"
+            else -> "natural balanced vocal register"
         }
         val intensityDesc = when {
             engineSettings.emotionIntensity >= 0.82f -> "strong, gripping"
@@ -303,8 +304,14 @@ class VoiceoverSynthesizer(private val context: Context) {
                     ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
 
                 if (audioPart != null && audioPart.inlineData.size >= 256) {
-                    val applyDeepWarmth = persona == VoicePersona.DEEP_ROKTOBANDU_MALE || speechPitch <= 0.86f
-                    saveAudioPartToWav(audioPart.inlineData, audioPart.mimeType, wavFile, deepBassWarmth = applyDeepWarmth)
+                    val isDeepPersona = persona == VoicePersona.DEEP_ROKTOBANDU_MALE
+                    saveAudioPartToWav(
+                        bytes = audioPart.inlineData,
+                        mimeType = audioPart.mimeType,
+                        outFile = wavFile,
+                        speechPitch = speechPitch,
+                        isDeepPersona = isDeepPersona,
+                    )
                     val durationMs = readWavDurationMs(wavFile)
                     if (durationMs > 300L) {
                         return@withContext SynthesizedAudioResult(
@@ -339,17 +346,20 @@ class VoiceoverSynthesizer(private val context: Context) {
         bytes: ByteArray,
         mimeType: String,
         outFile: File,
-        deepBassWarmth: Boolean = false,
+        speechPitch: Float = 1.0f,
+        isDeepPersona: Boolean = false,
     ) {
+        val safePitch = speechPitch.coerceIn(0.65f, 1.45f)
+        val needsShaping = isDeepPersona || safePitch < 0.96f || safePitch > 1.04f
         val lowerMime = mimeType.lowercase()
         val isAlreadyWav = lowerMime.contains("wav") ||
             (bytes.size > 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte())
         if (isAlreadyWav) {
-            if (deepBassWarmth && bytes.size > 44) {
+            if (needsShaping && bytes.size > 44) {
                 val sampleRate = ByteBuffer.wrap(bytes, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceIn(8_000, 48_000)
                 val pcmCopy = bytes.copyOfRange(44, bytes.size)
-                applyDeepStudioWarmthEq(pcmCopy, sampleRate)
-                writePcm16MonoWav(pcmCopy, sampleRate, outFile)
+                val shaped = applyVoiceThicknessAndClarity(pcmCopy, sampleRate, safePitch, isDeepPersona)
+                writePcm16MonoWav(shaped, sampleRate, outFile)
             } else {
                 FileOutputStream(outFile).use { it.write(bytes) }
             }
@@ -359,37 +369,100 @@ class VoiceoverSynthesizer(private val context: Context) {
         // Parse PCM sample rate from mimeType (e.g. "audio/L16;codec=pcm;rate=24000")
         val rateMatch = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE).find(mimeType)
         val sampleRate = rateMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24_000
-        val processed = if (deepBassWarmth) bytes.copyOf().also { applyDeepStudioWarmthEq(it, sampleRate) } else bytes
+        val processed = if (needsShaping) {
+            applyVoiceThicknessAndClarity(bytes, sampleRate, safePitch, isDeepPersona)
+        } else {
+            bytes
+        }
         writePcm16MonoWav(processed, sampleRate, outFile)
     }
 
     /**
-     * Adds gentle studio podcast/radio proximity-effect bass warmth (~+4dB below 190Hz)
-     * plus a soft peak limiter so deep male narrators sound rich and velvety without clipping.
+     * Shapes vocal body dynamically from thick/deep ("muta", speechPitch < 0.96)
+     * to thin/bright ("chikon", speechPitch > 1.04) using natural pitch resampling
+     * plus studio EQ and a soft peak limiter.
      */
-    private fun applyDeepStudioWarmthEq(pcmBytes: ByteArray, sampleRate: Int) {
-        val sampleCount = pcmBytes.size / 2
-        if (sampleCount < 16) return
-        val buf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+    private fun applyVoiceThicknessAndClarity(
+        pcmBytes: ByteArray,
+        sampleRate: Int,
+        speechPitch: Float,
+        isDeepPersona: Boolean,
+    ): ByteArray {
+        val srcSamples = pcmBytes.size / 2
+        if (srcSamples < 16) return pcmBytes
+        val srcBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
 
-        // One-pole low-pass extract (~190 Hz) blended back for smooth zero-phase-harshness bass warmth
-        val alphaLow = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 190.0 / sampleRate)).toFloat()
-        // Mild high-frequency de-harshness (~6.8 kHz) for smooth radio tone
-        val alphaSmooth = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 6800.0 / sampleRate)).toFloat()
+        // 1. Subtle natural pitch shift via linear interpolation (keeps speech intelligible & human)
+        val resampleFactor = when {
+            speechPitch < 0.96f -> {
+                val thickness = ((0.96f - speechPitch) / 0.31f).coerceIn(0f, 1f)
+                1.0f - 0.14f * thickness // down to 0.86x (~-2.6 semitones deeper)
+            }
+            speechPitch > 1.04f -> {
+                val thinness = ((speechPitch - 1.04f) / 0.41f).coerceIn(0f, 1f)
+                1.0f + 0.16f * thinness // up to 1.16x (~+2.6 semitones thinner/higher)
+            }
+            else -> 1.0f
+        }
+
+        val outSamples = (srcSamples / resampleFactor).toInt().coerceAtLeast(16)
+        val outBytes = ByteArray(outSamples * 2)
+        val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN)
+
+        val alphaLow = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 195.0 / sampleRate)).toFloat()
+        val alphaThinHp = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 280.0 / sampleRate)).toFloat()
+        val alphaSmooth = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 6200.0 / sampleRate)).toFloat()
         var lowState = 0f
+        var thinLowState = 0f
         var smoothState = 0f
 
-        for (i in 0 until sampleCount) {
-            val raw = buf.getShort(i * 2).toFloat()
-            lowState += alphaLow * (raw - lowState)
-            val warmed = raw + lowState * 0.58f
-            smoothState += alphaSmooth * (warmed - smoothState)
-            val mixed = warmed * 0.72f + smoothState * 0.28f
-            // Gentle soft-clipping limiter to protect against peaks while keeping loudness rich
-            val norm = (mixed / 32768f).coerceIn(-1.5f, 1.5f)
-            val limited = kotlin.math.tanh(norm.toDouble() * 1.05).toFloat() * 31500f
-            buf.putShort(i * 2, limited.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+        val thicknessAmt = ((0.96f - speechPitch) / 0.31f).coerceIn(0f, 1f)
+        val thinnessAmt = ((speechPitch - 1.04f) / 0.41f).coerceIn(0f, 1f)
+        val bassBoost = if (speechPitch < 0.96f || isDeepPersona) {
+            maxOf(if (isDeepPersona) 0.56f else 0f, 0.42f + 0.72f * thicknessAmt)
+        } else {
+            0f
         }
+
+        for (i in 0 until outSamples) {
+            val raw = if (resampleFactor == 1.0f) {
+                srcBuf.getShort(i * 2).toFloat()
+            } else {
+                val pos = i * resampleFactor
+                val idx0 = pos.toInt().coerceIn(0, srcSamples - 1)
+                val idx1 = (idx0 + 1).coerceIn(0, srcSamples - 1)
+                val frac = pos - idx0
+                val s0 = srcBuf.getShort(idx0 * 2).toFloat()
+                val s1 = srcBuf.getShort(idx1 * 2).toFloat()
+                s0 + (s1 - s0) * frac
+            }
+
+            val shaped = when {
+                thinnessAmt > 0.01f -> {
+                    // Thin/bright ("chikon"): remove muddy low end & boost crisp upper-mid air
+                    thinLowState += alphaThinHp * (raw - thinLowState)
+                    val thinned = raw - thinLowState * (0.82f * thinnessAmt)
+                    smoothState += alphaSmooth * (thinned - smoothState)
+                    val air = thinned - smoothState
+                    thinned + air * (0.38f * thinnessAmt)
+                }
+                bassBoost > 0f -> {
+                    // Thick/deep ("muta"): warm low chest boost & gentle high smoothing
+                    lowState += alphaLow * (raw - lowState)
+                    val warmed = raw + lowState * bassBoost
+                    smoothState += alphaSmooth * (warmed - smoothState)
+                    val smoothBlend = 0.22f + 0.16f * thicknessAmt
+                    warmed * (1f - smoothBlend) + smoothState * smoothBlend
+                }
+                else -> raw
+            }
+
+            // Soft-clipping limiter keeps volume full without distortion
+            val norm = (shaped / 32768f).coerceIn(-1.5f, 1.5f)
+            val limited = kotlin.math.tanh(norm.toDouble() * 1.06).toFloat() * 31500f
+            outBuf.putShort(i * 2, limited.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+        }
+        return outBytes
     }
 
     private fun writePcm16MonoWav(pcmBytes: ByteArray, sampleRate: Int, outFile: File) {

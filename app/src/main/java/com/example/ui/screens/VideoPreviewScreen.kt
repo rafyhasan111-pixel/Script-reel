@@ -123,6 +123,10 @@ fun VideoPreviewScreen(
     val clipSearchState by viewModel.clipSearchState.collectAsStateWithLifecycle()
     val sceneEditMessage by viewModel.sceneEditMessage.collectAsStateWithLifecycle()
     val isSceneUpdating by viewModel.isSceneUpdating.collectAsStateWithLifecycle()
+    val isRevoicing by viewModel.isRevoicing.collectAsStateWithLifecycle()
+    val revoiceProgress by viewModel.revoiceProgress.collectAsStateWithLifecycle()
+    val revoiceStatusText by viewModel.revoiceStatusText.collectAsStateWithLifecycle()
+    val previewingVoiceId by viewModel.previewingVoiceId.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -255,8 +259,15 @@ fun VideoPreviewScreen(
         File(currentProject.customVoiceAudioPath).exists()
     var directPlayerPreparedPath by remember { mutableStateOf<String?>(null) }
 
-    // Synchronize voiceover playback when scene changes or direct full narration is active
-    LaunchedEffect(isPlaying, activeScene?.id, isDirectNarration, currentProject.customVoiceAudioPath) {
+    // Synchronize voiceover playback when scene changes, voice file updates, or direct full narration is active
+    LaunchedEffect(
+        isPlaying,
+        activeScene?.id,
+        activeScene?.voiceoverWavPath,
+        currentProject.voiceVolume,
+        isDirectNarration,
+        currentProject.customVoiceAudioPath,
+    ) {
         if (!isPlaying || activeScene == null) {
             runCatching { if (mediaPlayer.isPlaying) mediaPlayer.pause() }
             viewModel.voiceoverSynthesizer.stopLiveSpeech()
@@ -285,8 +296,9 @@ fun VideoPreviewScreen(
         }
 
         directPlayerPreparedPath = null
-        if (lastSpokenSceneId != activeScene.id) {
-            lastSpokenSceneId = activeScene.id
+        val activePlaybackKey = "${activeScene.id}|${activeScene.voiceoverWavPath.orEmpty()}"
+        if (lastSpokenSceneId != activePlaybackKey) {
+            lastSpokenSceneId = activePlaybackKey
             val wavPath = activeScene.voiceoverWavPath
             if (!wavPath.isNullOrBlank() && File(wavPath).exists()) {
                 runCatching {
@@ -343,6 +355,7 @@ fun VideoPreviewScreen(
     }
 
     var editingScene by remember { mutableStateOf<SceneItem?>(null) }
+    var showEditVoiceSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -372,6 +385,18 @@ fun VideoPreviewScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showEditVoiceSheet = true },
+                        modifier = Modifier.testTag("edit_voice_top_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Edit Voice",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 },
@@ -531,6 +556,80 @@ fun VideoPreviewScreen(
                     }
                 }
 
+                // Post-Generation Voice Editor Card
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Voiceover",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = if (isDirectNarration) {
+                                        "Custom Recording"
+                                    } else {
+                                        currentProject.voicePersona.displayName
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val toneLabel = when {
+                                    currentProject.speechPitch <= 0.78f -> "Extra Deep"
+                                    currentProject.speechPitch <= 0.92f -> "Deep"
+                                    currentProject.speechPitch > 1.24f -> "Thin"
+                                    currentProject.speechPitch > 1.06f -> "Light"
+                                    else -> "Normal"
+                                }
+                                Text(
+                                    text = "$toneLabel (${"%.2f".format(currentProject.speechPitch)}x) • Speed ${"%.2f".format(currentProject.speechRate)}x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showEditVoiceSheet = true },
+                                enabled = !isRevoicing,
+                                modifier = Modifier.testTag("edit_voice_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Edit Voice")
+                            }
+                        }
+                        if (isRevoicing) {
+                            LinearProgressIndicator(
+                                progress = { revoiceProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = revoiceStatusText.ifBlank { "Updating voice…" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
                 // Export / Share MP4 Actions
                 ExportSectionCard(
                     project = currentProject,
@@ -647,6 +746,42 @@ fun VideoPreviewScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    if (showEditVoiceSheet) {
+        LaunchedEffect(Unit) { isPlaying = false }
+        EditVoiceBottomSheet(
+            project = currentProject,
+            isRevoicing = isRevoicing,
+            revoiceProgress = revoiceProgress,
+            revoiceStatusText = revoiceStatusText,
+            previewingVoiceId = previewingVoiceId,
+            onPreviewVoice = { persona, rate, pitch ->
+                viewModel.previewVoiceWithSettings(
+                    persona = persona,
+                    localeTag = currentProject.detectedLocaleTag,
+                    speechRate = rate,
+                    speechPitch = pitch,
+                )
+            },
+            onStopPreview = { viewModel.stopVoicePreview() },
+            onApply = { persona, rate, pitch, volume ->
+                viewModel.revoiceProject(
+                    project = currentProject,
+                    persona = persona,
+                    speechRate = rate,
+                    speechPitch = pitch,
+                    voiceVolume = volume,
+                    onComplete = {
+                        showEditVoiceSheet = false
+                        playheadMs = 0L
+                        lastSpokenSceneId = null
+                        isPlaying = true
+                    },
+                )
+            },
+            onDismiss = { showEditVoiceSheet = false },
+        )
     }
 
     // Scene Editor Modal Sheet
@@ -1437,6 +1572,275 @@ private fun applyCenterCropTransform(
         )
     }
     textureView.setTransform(matrix)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditVoiceBottomSheet(
+    project: VideoProject,
+    isRevoicing: Boolean,
+    revoiceProgress: Float,
+    revoiceStatusText: String,
+    previewingVoiceId: String?,
+    onPreviewVoice: (com.example.data.model.VoicePersona, Float, Float) -> Unit,
+    onStopPreview: () -> Unit,
+    onApply: (com.example.data.model.VoicePersona, Float, Float, Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedPersona by remember(project.id) { mutableStateOf(project.voicePersona) }
+    var speechRate by remember(project.id) { mutableFloatStateOf(project.speechRate.coerceIn(0.75f, 1.25f)) }
+    var speechPitch by remember(project.id) { mutableFloatStateOf(project.speechPitch.coerceIn(0.65f, 1.45f)) }
+    var voiceVolume by remember(project.id) { mutableFloatStateOf(project.voiceVolume.coerceIn(0.50f, 1.50f)) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Deep Male, 1 = All Male, 2 = Female
+
+    val deepMaleSet = remember {
+        listOf(
+            com.example.data.model.VoicePersona.DEEP_ROKTOBANDU_MALE,
+            com.example.data.model.VoicePersona.DEEP_CINEMATIC_MALE,
+            com.example.data.model.VoicePersona.DARK_MYSTERIOUS_MALE,
+            com.example.data.model.VoicePersona.ROYAL_HISTORICAL_MALE,
+            com.example.data.model.VoicePersona.POWERFUL_NARRATOR_MALE,
+        )
+    }
+    val visibleVoices = remember(selectedTab) {
+        when (selectedTab) {
+            0 -> deepMaleSet
+            1 -> com.example.data.model.VoicePersona.entries.filter { !it.preferFemaleTts }
+            else -> com.example.data.model.VoicePersona.entries.filter { it.preferFemaleTts }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            if (!isRevoicing) {
+                onStopPreview()
+                onDismiss()
+            }
+        },
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Edit Video Voice",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                text = "Choose a deep male voice and adjust depth, speed & volume for your full video.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("Deep Male", "All Male", "Female").forEachIndexed { idx, label ->
+                    FilterChip(
+                        selected = selectedTab == idx,
+                        onClick = { selectedTab = idx },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("voice_edit_tab_$idx"),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                visibleVoices.forEach { persona ->
+                    val isSelected = persona == selectedPersona
+                    val isPreviewing = previewingVoiceId == persona.name
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isRevoicing) {
+                                selectedPersona = persona
+                                speechRate = persona.defaultRate.coerceIn(0.75f, 1.25f)
+                                speechPitch = persona.defaultPitch.coerceIn(0.65f, 1.45f)
+                            }
+                            .testTag("edit_voice_item_${persona.name}"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = persona.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${persona.styleLabel} • Gemini ${persona.geminiVoiceName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onPreviewVoice(
+                                        persona,
+                                        if (isSelected) speechRate else persona.defaultRate,
+                                        if (isSelected) speechPitch else persona.defaultPitch,
+                                    )
+                                },
+                                enabled = !isRevoicing,
+                                modifier = Modifier.testTag("edit_voice_preview_${persona.name}"),
+                            ) {
+                                Icon(
+                                    imageVector = if (isPreviewing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPreviewing) "Stop preview" else "Preview voice",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val toneTag = when {
+                    speechPitch <= 0.78f -> "Extra Deep • মোটা"
+                    speechPitch <= 0.92f -> "Deep • ভারী"
+                    speechPitch > 1.24f -> "Thin • চিকন"
+                    speechPitch > 1.06f -> "Light • হালকা"
+                    else -> "Normal • স্বাভাবিক"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Voice Tone (মোটা ↔ চিকন)", style = MaterialTheme.typography.labelMedium)
+                    Text(toneTag, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = speechPitch,
+                    onValueChange = { speechPitch = it },
+                    valueRange = 0.65f..1.45f,
+                    enabled = !isRevoicing,
+                    modifier = Modifier.testTag("edit_voice_pitch_slider"),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = speechPitch <= 0.80f,
+                        onClick = { speechPitch = 0.72f },
+                        enabled = !isRevoicing,
+                        label = { Text("মোটা (Deep)") },
+                        modifier = Modifier.testTag("tone_preset_thick"),
+                    )
+                    FilterChip(
+                        selected = speechPitch in 0.94f..1.06f,
+                        onClick = { speechPitch = 1.00f },
+                        enabled = !isRevoicing,
+                        label = { Text("Normal") },
+                        modifier = Modifier.testTag("tone_preset_normal"),
+                    )
+                    FilterChip(
+                        selected = speechPitch >= 1.24f,
+                        onClick = { speechPitch = 1.32f },
+                        enabled = !isRevoicing,
+                        label = { Text("চিকন (Thin)") },
+                        modifier = Modifier.testTag("tone_preset_thin"),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Speaking Speed", style = MaterialTheme.typography.labelMedium)
+                    Text("${"%.2f".format(speechRate)}x", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = speechRate,
+                    onValueChange = { speechRate = it },
+                    valueRange = 0.75f..1.25f,
+                    enabled = !isRevoicing,
+                    modifier = Modifier.testTag("edit_voice_rate_slider"),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Voice Volume", style = MaterialTheme.typography.labelMedium)
+                    Text("${(voiceVolume * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = voiceVolume,
+                    onValueChange = { voiceVolume = it },
+                    valueRange = 0.50f..1.50f,
+                    enabled = !isRevoicing,
+                    modifier = Modifier.testTag("edit_voice_volume_slider"),
+                )
+            }
+
+            if (isRevoicing) {
+                LinearProgressIndicator(
+                    progress = { revoiceProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = revoiceStatusText.ifBlank { "Applying new voice…" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Button(
+                onClick = { onApply(selectedPersona, speechRate, speechPitch, voiceVolume) },
+                enabled = !isRevoicing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("apply_voice_button"),
+            ) {
+                if (isRevoicing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Updating Voice…")
+                } else {
+                    Text("Apply Voice to Video")
+                }
+            }
+        }
+    }
 }
 
 private fun formatTimeMs(ms: Long): String {

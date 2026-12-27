@@ -633,15 +633,16 @@ fun VoiceStudioSection(
                             testTag = "speech_rate_slider",
                         )
                         StudioSliderRow(
-                            label = "Pitch",
+                            label = "Voice Tone (মোটা ↔ চিকন)",
                             valueText = when {
-                                speechPitch < 0.90f -> "Very Deep"
-                                speechPitch < 0.96f -> "Deep"
-                                speechPitch > 1.06f -> "Bright"
-                                else -> "Natural"
+                                speechPitch <= 0.78f -> "Extra Deep"
+                                speechPitch <= 0.92f -> "Deep"
+                                speechPitch > 1.24f -> "Thin"
+                                speechPitch > 1.06f -> "Light"
+                                else -> "Normal"
                             },
                             value = speechPitch,
-                            valueRange = 0.80f..1.25f,
+                            valueRange = 0.65f..1.45f,
                             onValueChange = onSpeechPitchChange,
                             testTag = "speech_pitch_slider",
                         )

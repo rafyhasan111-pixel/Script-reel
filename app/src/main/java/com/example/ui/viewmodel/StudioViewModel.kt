@@ -163,14 +163,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceLanguage = MutableStateFlow(VoiceLanguageOption.AUTO)
     val voiceLanguage: StateFlow<VoiceLanguageOption> = _voiceLanguage.asStateFlow()
 
-    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.DEEP_CINEMATIC_MALE)
+    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.DEEP_ROKTOBANDU_MALE)
     val selectedVoicePersona: StateFlow<VoicePersona> = _selectedVoicePersona.asStateFlow()
 
-    private val _speechRate = MutableStateFlow(0.94f)
+    private val _speechRate = MutableStateFlow(0.90f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
-    private val _speechPitch = MutableStateFlow(0.92f)
+    private val _speechPitch = MutableStateFlow(0.84f)
     val speechPitch: StateFlow<Float> = _speechPitch.asStateFlow()
+
+    private val _isRevoicing = MutableStateFlow(false)
+    val isRevoicing: StateFlow<Boolean> = _isRevoicing.asStateFlow()
+
+    private val _revoiceProgress = MutableStateFlow(0f)
+    val revoiceProgress: StateFlow<Float> = _revoiceProgress.asStateFlow()
+
+    private val _revoiceStatusText = MutableStateFlow("")
+    val revoiceStatusText: StateFlow<String> = _revoiceStatusText.asStateFlow()
 
     private val _voiceEngineSettings = MutableStateFlow(VoiceEngineSettings())
     val voiceEngineSettings: StateFlow<VoiceEngineSettings> = _voiceEngineSettings.asStateFlow()
@@ -730,6 +739,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun stopVoicePreview() {
         voiceoverSynthesizer.stopAudioPreview()
         _previewingVoiceId.value = null
+    }
+
+    fun previewVoiceWithSettings(
+        persona: VoicePersona,
+        localeTag: String,
+        speechRate: Float,
+        speechPitch: Float,
+    ) {
+        if (_previewingVoiceId.value == persona.name) {
+            stopVoicePreview()
+            return
+        }
+        viewModelScope.launch {
+            _previewingVoiceId.value = persona.name
+            try {
+                voiceoverSynthesizer.previewPersonaVoice(
+                    persona = persona,
+                    localeTag = localeTag.ifBlank { persona.accentHint.ifBlank { "bn-BD" } },
+                    speechRate = speechRate,
+                    speechPitch = speechPitch,
+                    styleDirection = persona.stylePromptHint,
+                    engineSettings = _voiceEngineSettings.value,
+                    emotion = NarrationEmotion.SERIOUS,
+                )
+            } finally {
+                _previewingVoiceId.value = null
+            }
+        }
     }
 
     fun previewVoice(persona: VoicePersona, previewLocaleOverride: String? = null) {
@@ -2248,6 +2285,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _sceneEditMessage.value = e.localizedMessage ?: "AI scene artwork failed."
             } finally {
                 _isSceneUpdating.value = false
+            }
+        }
+    }
+
+    /**
+     * Re-synthesizes every scene's voiceover after video generation using the newly chosen
+     * persona, speed, deepness (pitch), and volume, then updates durations & saves to Room.
+     */
+    fun revoiceProject(
+        project: VideoProject,
+        persona: VoicePersona,
+        speechRate: Float,
+        speechPitch: Float,
+        voiceVolume: Float,
+        onComplete: () -> Unit = {},
+    ) {
+        if (_isRevoicing.value) return
+        stopVoicePreview()
+        viewModelScope.launch {
+            _isRevoicing.value = true
+            _revoiceProgress.value = 0.04f
+            _revoiceStatusText.value = "Preparing ${persona.displayName}…"
+            try {
+                val scenes = project.scenes
+                val versionTag = (System.currentTimeMillis() % 100_000L).toString()
+                val updatedScenes = ArrayList<SceneItem>(scenes.size)
+                val engineSettings = _voiceEngineSettings.value.copy(
+                    voiceVolume = voiceVolume,
+                    is48LawsCinematicMode = project.isPower48Theme || _voiceEngineSettings.value.is48LawsCinematicMode,
+                )
+
+                for ((idx, scene) in scenes.withIndex()) {
+                    _revoiceStatusText.value = "Updating voice ${idx + 1}/${scenes.size} (${persona.displayName})…"
+                    _revoiceProgress.value = 0.05f + 0.90f * (idx.toFloat() / scenes.size.coerceAtLeast(1))
+                    val audio = voiceoverSynthesizer.synthesizeSceneVoiceover(
+                        projectId = project.id,
+                        sceneId = "${scene.id}_v$versionTag",
+                        text = scene.narrationText,
+                        localeTag = project.detectedLocaleTag,
+                        speechRate = speechRate,
+                        speechPitch = speechPitch,
+                        fallbackDurationMs = scene.durationMs,
+                        persona = persona,
+                        styleDirection = persona.stylePromptHint,
+                        emotion = scene.narrationEmotion,
+                        engineSettings = engineSettings,
+                    )
+                    updatedScenes.add(
+                        scene.copy(
+                            voiceoverWavPath = audio.wavFile?.absolutePath ?: scene.voiceoverWavPath,
+                            durationMs = if (audio.wavFile != null) audio.durationMs else scene.durationMs,
+                        )
+                    )
+                }
+
+                val updatedProject = project.copy(
+                    voicePersona = persona,
+                    speechRate = speechRate,
+                    speechPitch = speechPitch,
+                    voiceVolume = voiceVolume,
+                    customVoiceMode = CustomVoiceMode.MATCH_VOICE_STYLE,
+                    customVoiceAudioPath = null,
+                    scenes = updatedScenes,
+                    exportedMp4Path = null,
+                )
+                repository.saveProject(updatedProject)
+                _selectedVoicePersona.value = persona
+                _speechRate.value = speechRate
+                _speechPitch.value = speechPitch
+                _revoiceProgress.value = 1f
+                _revoiceStatusText.value = "Done!"
+                _sceneEditMessage.value = "Voice updated to ${persona.displayName}"
+                onComplete()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Project re-voicing failed", e)
+                _sceneEditMessage.value = e.localizedMessage ?: "Could not update voice. Please try again."
+            } finally {
+                _isRevoicing.value = false
+                _revoiceProgress.value = 0f
+                _revoiceStatusText.value = ""
             }
         }
     }
