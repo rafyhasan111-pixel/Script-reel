@@ -56,7 +56,18 @@ enum class VoicePersona(
     val defaultPitch: Float = 1.0f,
     val preferFemaleTts: Boolean = false,
 ) {
-    // ── 9 PREMIUM MALE VOICES (each backed by a unique real Gemini 3.1 Flash TTS voice) ──
+    // ── PREMIUM MALE VOICES (each backed by a real Gemini 3.1 Flash TTS voice) ──
+    DEEP_ROKTOBANDU_MALE(
+        displayName = "Deep Warm Male (RoktoBandu)",
+        genderTag = "Male",
+        styleLabel = "Primary • Deep Studio",
+        geminiVoiceName = "Charon",
+        stylePromptHint = "extremely deep, warm, velvety bass-baritone Bangladeshi Bengali male studio narrator with rich low chest resonance, poised radio confidence, clear standard Bangla diction, gentle heartfelt emotion, and calm thoughtful pauses",
+        isPrimary = true,
+        defaultRate = 0.90f,
+        defaultPitch = 0.84f,
+        preferFemaleTts = false,
+    ),
     DEEP_CINEMATIC_MALE(
         displayName = "Deep Cinematic Male",
         genderTag = "Male",

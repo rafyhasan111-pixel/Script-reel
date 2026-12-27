@@ -219,7 +219,8 @@ class VoiceoverSynthesizer(private val context: Context) {
             else -> "natural balanced documentary pace"
         }
         val pitchDesc = when {
-            speechPitch <= 0.88f -> "very deep bass register"
+            speechPitch <= 0.86f -> "very deep bass-baritone chest register with warm studio microphone proximity resonance"
+            speechPitch <= 0.90f -> "deep low resonant register"
             speechPitch <= 0.95f -> "low warm resonant register"
             speechPitch >= 1.08f -> "brighter elevated register"
             else -> "natural vocal register"
@@ -302,7 +303,8 @@ class VoiceoverSynthesizer(private val context: Context) {
                     ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
 
                 if (audioPart != null && audioPart.inlineData.size >= 256) {
-                    saveAudioPartToWav(audioPart.inlineData, audioPart.mimeType, wavFile)
+                    val applyDeepWarmth = persona == VoicePersona.DEEP_ROKTOBANDU_MALE || speechPitch <= 0.86f
+                    saveAudioPartToWav(audioPart.inlineData, audioPart.mimeType, wavFile, deepBassWarmth = applyDeepWarmth)
                     val durationMs = readWavDurationMs(wavFile)
                     if (durationMs > 300L) {
                         return@withContext SynthesizedAudioResult(
@@ -333,19 +335,61 @@ class VoiceoverSynthesizer(private val context: Context) {
         null
     }
 
-    private fun saveAudioPartToWav(bytes: ByteArray, mimeType: String, outFile: File) {
+    private fun saveAudioPartToWav(
+        bytes: ByteArray,
+        mimeType: String,
+        outFile: File,
+        deepBassWarmth: Boolean = false,
+    ) {
         val lowerMime = mimeType.lowercase()
         val isAlreadyWav = lowerMime.contains("wav") ||
             (bytes.size > 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte())
         if (isAlreadyWav) {
-            FileOutputStream(outFile).use { it.write(bytes) }
+            if (deepBassWarmth && bytes.size > 44) {
+                val sampleRate = ByteBuffer.wrap(bytes, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceIn(8_000, 48_000)
+                val pcmCopy = bytes.copyOfRange(44, bytes.size)
+                applyDeepStudioWarmthEq(pcmCopy, sampleRate)
+                writePcm16MonoWav(pcmCopy, sampleRate, outFile)
+            } else {
+                FileOutputStream(outFile).use { it.write(bytes) }
+            }
             return
         }
 
         // Parse PCM sample rate from mimeType (e.g. "audio/L16;codec=pcm;rate=24000")
         val rateMatch = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE).find(mimeType)
         val sampleRate = rateMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24_000
-        writePcm16MonoWav(bytes, sampleRate, outFile)
+        val processed = if (deepBassWarmth) bytes.copyOf().also { applyDeepStudioWarmthEq(it, sampleRate) } else bytes
+        writePcm16MonoWav(processed, sampleRate, outFile)
+    }
+
+    /**
+     * Adds gentle studio podcast/radio proximity-effect bass warmth (~+4dB below 190Hz)
+     * plus a soft peak limiter so deep male narrators sound rich and velvety without clipping.
+     */
+    private fun applyDeepStudioWarmthEq(pcmBytes: ByteArray, sampleRate: Int) {
+        val sampleCount = pcmBytes.size / 2
+        if (sampleCount < 16) return
+        val buf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+
+        // One-pole low-pass extract (~190 Hz) blended back for smooth zero-phase-harshness bass warmth
+        val alphaLow = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 190.0 / sampleRate)).toFloat()
+        // Mild high-frequency de-harshness (~6.8 kHz) for smooth radio tone
+        val alphaSmooth = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 6800.0 / sampleRate)).toFloat()
+        var lowState = 0f
+        var smoothState = 0f
+
+        for (i in 0 until sampleCount) {
+            val raw = buf.getShort(i * 2).toFloat()
+            lowState += alphaLow * (raw - lowState)
+            val warmed = raw + lowState * 0.58f
+            smoothState += alphaSmooth * (warmed - smoothState)
+            val mixed = warmed * 0.72f + smoothState * 0.28f
+            // Gentle soft-clipping limiter to protect against peaks while keeping loudness rich
+            val norm = (mixed / 32768f).coerceIn(-1.5f, 1.5f)
+            val limited = kotlin.math.tanh(norm.toDouble() * 1.05).toFloat() * 31500f
+            buf.putShort(i * 2, limited.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+        }
     }
 
     private fun writePcm16MonoWav(pcmBytes: ByteArray, sampleRate: Int, outFile: File) {

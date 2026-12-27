@@ -510,7 +510,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 VideoCategory.PSYCHOLOGY_REEL -> VoicePersona.DARK_MYSTERIOUS_MALE
                 VideoCategory.DARK_TIKTOK_EDIT -> VoicePersona.DARK_MYSTERIOUS_MALE
                 VideoCategory.VECTOR_NOIR_LAWS -> VoicePersona.DARK_MYSTERIOUS_MALE
-                VideoCategory.PODCAST_AVATAR -> VoicePersona.DEEP_CINEMATIC_MALE
+                VideoCategory.PODCAST_AVATAR -> VoicePersona.DEEP_ROKTOBANDU_MALE
                 VideoCategory.WARM_EXPLAINER_REEL -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                 VideoCategory.MOTION_GRAPHICS -> VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                 VideoCategory.ANIMATION -> VoicePersona.EMOTIONAL_STORYTELLING_MALE
@@ -607,7 +607,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     VisualStyle.DARK_BOX_EDITION, VisualStyle.TIKTOK_DARK_EDIT, VisualStyle.VECTOR_NOIR_LAWS ->
                         VoicePersona.DARK_MYSTERIOUS_MALE
                     VisualStyle.PODCAST_TALKING_HEAD ->
-                        VoicePersona.DEEP_CINEMATIC_MALE
+                        VoicePersona.DEEP_ROKTOBANDU_MALE
                     VisualStyle.WARM_EXPLAINER ->
                         VoicePersona.PROFESSIONAL_DOCUMENTARY_MALE
                     else -> VoicePersona.DEEP_CINEMATIC_MALE

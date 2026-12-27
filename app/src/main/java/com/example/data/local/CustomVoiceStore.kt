@@ -85,11 +85,11 @@ class CustomVoiceStore(private val context: Context) {
                 name = "RoktoBandu (BN Male)",
                 audioPath = outFile.absolutePath,
                 mode = CustomVoiceMode.MATCH_VOICE_STYLE,
-                matchedPersonaName = VoicePersona.EMOTIONAL_STORYTELLING_MALE.name,
-                matchedRate = 0.96f,
-                matchedPitch = 0.96f,
-                styleSummary = "Warm, calm, heartfelt Bengali male tone (style match)",
-                stylePromptHint = "warm, sincere, calm, deep, resonant Bengali documentary male narrator with gentle emotional weight, natural phrasing, clear pronunciation, and thoughtful pauses",
+                matchedPersonaName = VoicePersona.DEEP_ROKTOBANDU_MALE.name,
+                matchedRate = 0.90f,
+                matchedPitch = 0.84f,
+                styleSummary = "Very deep, warm, velvety Bengali male bass tone (studio match)",
+                stylePromptHint = "extremely deep, warm, velvety bass-baritone Bangladeshi Bengali male studio narrator with rich low chest resonance, calm poised radio confidence, crisp standard Bangla diction, sincere warmth, and thoughtful pauses",
                 durationMs = durationMs,
             )
         }.getOrNull()
@@ -160,7 +160,7 @@ class CustomVoiceStore(private val context: Context) {
 
     companion object {
         private const val KEY_PROFILES = "saved_voice_profiles_json"
-        private const val KEY_SEEDED_ROKTOBANDU = "seeded_roktobandu_v2"
+        private const val KEY_SEEDED_ROKTOBANDU = "seeded_roktobandu_v3"
         private const val BUNDLED_ROKTOBANDU_ID = "bundled_roktobandu_voice"
     }
 }
