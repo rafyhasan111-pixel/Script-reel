@@ -1748,27 +1748,56 @@ private fun EditVoiceBottomSheet(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilterChip(
                         selected = speechPitch <= 0.80f,
-                        onClick = { speechPitch = 0.72f },
+                        onClick = {
+                            speechPitch = 0.72f
+                            onPreviewVoice(selectedPersona, speechRate, 0.72f)
+                        },
                         enabled = !isRevoicing,
                         label = { Text("মোটা (Deep)") },
                         modifier = Modifier.testTag("tone_preset_thick"),
                     )
                     FilterChip(
                         selected = speechPitch in 0.94f..1.06f,
-                        onClick = { speechPitch = 1.00f },
+                        onClick = {
+                            speechPitch = 1.00f
+                            onPreviewVoice(selectedPersona, speechRate, 1.00f)
+                        },
                         enabled = !isRevoicing,
                         label = { Text("Normal") },
                         modifier = Modifier.testTag("tone_preset_normal"),
                     )
                     FilterChip(
                         selected = speechPitch >= 1.24f,
-                        onClick = { speechPitch = 1.32f },
+                        onClick = {
+                            speechPitch = 1.32f
+                            onPreviewVoice(selectedPersona, speechRate, 1.32f)
+                        },
                         enabled = !isRevoicing,
                         label = { Text("চিকন (Thin)") },
                         modifier = Modifier.testTag("tone_preset_thin"),
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onPreviewVoice(selectedPersona, speechRate, speechPitch) },
+                    enabled = !isRevoicing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("test_voice_tone_button"),
+                ) {
+                    Icon(
+                        imageVector = if (previewingVoiceId == selectedPersona.name) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (previewingVoiceId == selectedPersona.name) "Stop Tone Preview"
+                        else "Listen with Current Tone ($toneTag)"
                     )
                 }
             }

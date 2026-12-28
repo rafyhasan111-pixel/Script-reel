@@ -39,6 +39,11 @@ object DarkAmbientAudioBed {
         var phaseLfo = 0.0
         var phasePulse = 0.0
 
+        var envLevel = 0.0
+        var smoothDuck = 1.0
+        val attackCoeff = exp(-1.0 / (sampleRate * 0.012))
+        val releaseCoeff = exp(-1.0 / (sampleRate * 0.280))
+
         for (i in 0 until total) {
             val t = i * invSr
 
@@ -104,7 +109,7 @@ object DarkAmbientAudioBed {
                     val dt = delta * invSr
                     val env = exp(-dt * 9.5)
                     val dropHz = 95.0 * exp(-dt * 4.2) + 38.0
-                    sin(2.0 * PI * dropHz * dt) * env * 0.50
+                    sin(2.0 * PI * dropHz * dt) * env * 0.42
                 } else {
                     0.0
                 }
@@ -121,10 +126,14 @@ object DarkAmbientAudioBed {
 
             val ambientSample = (sub + fifth + pad + heartbeat + cutHit) * edgeEnv * ambientGain * cueGainScale
             val voiceSample = voicePcm[i].toInt() / 32768.0
-            // Clear ducking when narration speaks so voice volume always stays crisp & consistent
-            val duck = if (kotlin.math.abs(voiceSample) > 0.10) 0.65 else 1.0
-            val mixed = (voiceSample + ambientSample * duck).coerceIn(-0.98, 0.98)
-            voicePcm[i] = (mixed * 32767.0).toInt().toShort()
+            // Smooth envelope-following sidechain ducking (zero abrupt pumping/buzzing on voice!)
+            val absV = kotlin.math.abs(voiceSample)
+            val coeff = if (absV > envLevel) attackCoeff else releaseCoeff
+            envLevel = coeff * envLevel + (1.0 - coeff) * absV
+            val targetDuck = if (envLevel > 0.04) 0.42 else 1.0
+            smoothDuck = 0.999 * smoothDuck + 0.001 * targetDuck
+            val mixed = (voiceSample + ambientSample * smoothDuck).toFloat()
+            voicePcm[i] = AudioVoiceProcessor.softLimitPcm16(mixed)
         }
     }
 

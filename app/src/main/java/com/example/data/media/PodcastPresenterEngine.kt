@@ -37,17 +37,17 @@ private const val TAG = "PodcastPresenterEngine"
  */
 object PodcastPresenterEngine {
 
-    private const val CACHE_DIR_NAME = "presenter_frames_v3"
-    private const val READY_FILE = "ready_v3.meta"
+    private const val CACHE_DIR_NAME = "presenter_frames_v4"
+    private const val READY_FILE = "ready_v4.meta"
     private const val VIDEO_FILE_NAME = "presenter_avatar_clip.mp4"
     private const val FRAME_WIDTH = 1280
     private const val FRAME_HEIGHT = 720
-    private const val FALLBACK_FRAME_COUNT = 28
+    private const val FALLBACK_FRAME_COUNT = 48
     private const val LOOP_CROSSFADE_MS = 380L
     private const val DEFAULT_DURATION_MS = 7_900L
 
     private val extractMutex = Mutex()
-    private val bitmapCache = object : LruCache<Int, Bitmap>(10) {
+    private val bitmapCache = object : LruCache<Int, Bitmap>(12) {
         override fun sizeOf(key: Int, value: Bitmap): Int = 1
     }
 
@@ -80,9 +80,10 @@ object PodcastPresenterEngine {
             if (isReady && cachedFrameCount > 0 && framesDir?.exists() == true) {
                 return@withLock true
             }
-            // Clean up older slow caches if present
+            // Clean up older low-res / slow caches if present
             runCatching { File(context.cacheDir, "presenter_frames_v1").deleteRecursively() }
             runCatching { File(context.cacheDir, "presenter_frames_v2").deleteRecursively() }
+            runCatching { File(context.cacheDir, "presenter_frames_v3").deleteRecursively() }
             val dir = File(context.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
             val readyFile = File(dir, READY_FILE)
             if (readyFile.exists()) {
@@ -121,11 +122,11 @@ object PodcastPresenterEngine {
                         ?.coerceAtLeast(0)
                         ?: 0
                     if (totalVideoFrames >= 24) {
-                        val stride = (totalVideoFrames / 64).coerceIn(2, 4)
+                        val stride = (totalVideoFrames / 120).coerceIn(1, 2)
                         val batchSize = 12
                         val bitmapParams = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             MediaMetadataRetriever.BitmapParams().apply {
-                                preferredConfig = Bitmap.Config.RGB_565
+                                preferredConfig = Bitmap.Config.ARGB_8888
                             }
                         } else null
 
@@ -148,7 +149,7 @@ object PodcastPresenterEngine {
                                 if (globalIdx % stride == 0) {
                                     val outFile = File(dir, frameFileName(savedCount))
                                     FileOutputStream(outFile).use { fos ->
-                                        bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 95, fos)
                                     }
                                     savedCount++
                                 }
@@ -183,7 +184,7 @@ object PodcastPresenterEngine {
                         if (frameBmp != null) {
                             val outFile = File(dir, frameFileName(savedCount))
                             FileOutputStream(outFile).use { fos ->
-                                frameBmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                                frameBmp.compress(Bitmap.CompressFormat.JPEG, 95, fos)
                             }
                             if (!frameBmp.isRecycled) frameBmp.recycle()
                             savedCount++
@@ -253,7 +254,7 @@ object PodcastPresenterEngine {
             BitmapFactory.decodeFile(
                 file.absolutePath,
                 BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
                 },
             )
         }.getOrNull() ?: return null
@@ -392,7 +393,7 @@ object PodcastPresenterEngine {
             cx + scaledW * 0.5f,
             cy + scaledH * 0.5f,
         )
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
             this.alpha = alpha
         }
         canvas.drawBitmap(bmp, srcRect, dstRect, paint)

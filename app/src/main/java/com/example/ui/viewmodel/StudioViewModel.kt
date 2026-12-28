@@ -741,16 +741,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _previewingVoiceId.value = null
     }
 
+    private var lastPreviewToneKey: String? = null
+
     fun previewVoiceWithSettings(
         persona: VoicePersona,
         localeTag: String,
         speechRate: Float,
         speechPitch: Float,
     ) {
-        if (_previewingVoiceId.value == persona.name) {
+        val toneKey = "${persona.name}_${(speechPitch * 100).toInt()}_${(speechRate * 100).toInt()}"
+        if (_previewingVoiceId.value == persona.name && lastPreviewToneKey == toneKey) {
             stopVoicePreview()
+            lastPreviewToneKey = null
             return
         }
+        stopVoicePreview()
+        lastPreviewToneKey = toneKey
         viewModelScope.launch {
             _previewingVoiceId.value = persona.name
             try {
@@ -764,7 +770,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     emotion = NarrationEmotion.SERIOUS,
                 )
             } finally {
-                _previewingVoiceId.value = null
+                if (lastPreviewToneKey == toneKey) {
+                    _previewingVoiceId.value = null
+                }
             }
         }
     }

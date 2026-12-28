@@ -24,7 +24,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 private const val TAG = "Mp4Exporter"
-private const val EXPORT_FPS = 20
+private const val EXPORT_FPS = 24
 private const val AUDIO_SAMPLE_RATE = 44_100
 private const val AAC_FRAME_SAMPLES = 1024
 
@@ -59,8 +59,9 @@ class Mp4Exporter(
         val width = project.aspectRatio.width
         val height = project.aspectRatio.height
         val totalDurationMs = scenes.sumOf { it.durationMs }.coerceAtLeast(1000L)
-        val fps = if (totalDurationMs > 360_000L) 15 else EXPORT_FPS
-        val exportSampleRate = if (totalDurationMs > 180_000L) 24_000 else AUDIO_SAMPLE_RATE
+        val fps = if (totalDurationMs > 360_000L) 20 else EXPORT_FPS
+        // Always export crisp 44.1kHz audio even on long 10-15 min videos (never downgrade to 24kHz)
+        val exportSampleRate = AUDIO_SAMPLE_RATE
 
         onProgress(0.14f, "Encoding voiceover audio track…")
         val pcmBuffer = buildTimelinePcmAudio(project, sampleRate = exportSampleRate)
@@ -90,15 +91,39 @@ class Mp4Exporter(
         var videoFramesWritten = 0L
         var lastVideoPtsUs = -1L
 
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, if (width >= 1280 || height >= 1280) 3_200_000 else 2_800_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+        val isLongVideo = totalDurationMs > 360_000L
+        val targetBitrate = when {
+            width >= 1080 && height >= 1080 -> if (isLongVideo) 6_000_000 else 7_500_000
+            width >= 1280 || height >= 1280 -> if (isLongVideo) 5_000_000 else 6_500_000
+            else -> 4_500_000
         }
 
-        val videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        videoEncoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        var videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val highQualityFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel32)
+            }
+        }
+        try {
+            videoEncoder.configure(highQualityFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (e: Exception) {
+            Log.w(TAG, "High-profile AVC encoder config rejected; recreating encoder with standard HD AVC", e)
+            runCatching { videoEncoder.release() }
+            videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val fallbackFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            videoEncoder.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         val inputSurface = videoEncoder.createInputSurface()
         videoEncoder.start()
 
@@ -280,9 +305,8 @@ class Mp4Exporter(
                 val copyLen = minOf(decoded.size, output.size)
                 if (copyLen > 0) {
                     for (i in 0 until copyLen) {
-                        val scaled = (decoded[i] * voiceGain).toInt()
-                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                        output[i] = scaled.toShort()
+                        val scaled = (decoded[i] / 32768f) * voiceGain
+                        output[i] = AudioVoiceProcessor.softLimitPcm16(scaled)
                     }
                     if (project.enableAmbientMusic) {
                         var tMs = 0L
@@ -297,7 +321,7 @@ class Mp4Exporter(
                             voicePcm = output,
                             sampleRate = sampleRate,
                             sceneCutTimesMs = cuts,
-                            ambientGain = 0.14f,
+                            ambientGain = 0.09f,
                             sceneSoundCues = cues,
                         )
                     }
@@ -323,9 +347,8 @@ class Mp4Exporter(
                 val copyLen = minOf(decoded.size, sceneSampleCount, output.size - cursorSamples)
                 if (copyLen > 0) {
                     for (i in 0 until copyLen) {
-                        val scaled = (decoded[i] * voiceGain).toInt()
-                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                        output[cursorSamples + i] = scaled.toShort()
+                        val scaled = (decoded[i] / 32768f) * voiceGain
+                        output[cursorSamples + i] = AudioVoiceProcessor.softLimitPcm16(scaled)
                     }
                 } else {
                     missingVoiceScenes++
@@ -344,7 +367,7 @@ class Mp4Exporter(
                 voicePcm = output,
                 sampleRate = sampleRate,
                 sceneCutTimesMs = sceneCutTimesMs,
-                ambientGain = 0.14f,
+                ambientGain = 0.09f,
                 sceneSoundCues = sceneSoundCues,
             )
         }
@@ -357,10 +380,19 @@ class Mp4Exporter(
         hasAudibleSignal: Boolean,
     ): EncodedAudioTrack? {
         if (pcmSamples.isEmpty()) return null
-        val attempts = listOf(sourceSampleRate, 24_000).distinct()
-        for (rate in attempts) {
-            val samples = if (rate == sourceSampleRate) pcmSamples else downsampleSimple(pcmSamples, sourceSampleRate, rate)
-            val track = encodePcmToAac(samples, rate, hasAudibleSignal)
+        val configs = listOf(
+            sourceSampleRate to 128_000,
+            48_000 to 128_000,
+            sourceSampleRate to 96_000,
+            24_000 to 96_000,
+        ).distinct()
+        for ((rate, bitrate) in configs) {
+            val samples = if (rate == sourceSampleRate) {
+                pcmSamples
+            } else {
+                AudioVoiceProcessor.resampleMonoHq(pcmSamples, sourceSampleRate, rate)
+            }
+            val track = encodePcmToAac(samples, rate, bitrate, hasAudibleSignal)
             if (track != null && track.samples.isNotEmpty()) {
                 return track
             }
@@ -368,27 +400,16 @@ class Mp4Exporter(
         return null
     }
 
-    private fun downsampleSimple(src: ShortArray, srcRate: Int, dstRate: Int): ShortArray {
-        val outLen = ((src.size.toLong() * dstRate) / srcRate).toInt().coerceAtLeast(1)
-        val out = ShortArray(outLen)
-        val ratio = srcRate.toDouble() / dstRate.toDouble()
-        val maxIdx = src.lastIndex
-        for (i in 0 until outLen) {
-            out[i] = src[(i * ratio).toInt().coerceIn(0, maxIdx)]
-        }
-        return out
-    }
-
     private fun encodePcmToAac(
         pcmSamples: ShortArray,
         sampleRate: Int,
+        bitrate: Int,
         hasAudibleSignal: Boolean,
     ): EncodedAudioTrack? {
         return try {
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, if (sampleRate >= 44_100) 96_000 else 64_000)
-                setInteger(MediaFormat.KEY_CHANNEL_MASK, AudioFormat.CHANNEL_IN_MONO)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
             }
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)

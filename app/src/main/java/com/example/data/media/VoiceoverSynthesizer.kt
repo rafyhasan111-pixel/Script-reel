@@ -211,6 +211,7 @@ class VoiceoverSynthesizer(private val context: Context) {
         emotion: NarrationEmotion = NarrationEmotion.SERIOUS,
         engineSettings: VoiceEngineSettings = VoiceEngineSettings(),
         trailingPauseMs: Long = 350L,
+        skipShaping: Boolean = false,
     ): SynthesizedAudioResult? = withContext(Dispatchers.IO) {
         val paceDesc = when {
             speechRate <= 0.86f -> "slow, deliberate, authoritative documentary pace"
@@ -304,13 +305,14 @@ class VoiceoverSynthesizer(private val context: Context) {
                     ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
 
                 if (audioPart != null && audioPart.inlineData.size >= 256) {
-                    val isDeepPersona = persona == VoicePersona.DEEP_ROKTOBANDU_MALE
+                    val isDeepPersona = isDeepMalePersona(persona)
                     saveAudioPartToWav(
                         bytes = audioPart.inlineData,
                         mimeType = audioPart.mimeType,
                         outFile = wavFile,
                         speechPitch = speechPitch,
                         isDeepPersona = isDeepPersona,
+                        skipShaping = skipShaping,
                     )
                     val durationMs = readWavDurationMs(wavFile)
                     if (durationMs > 300L) {
@@ -348,17 +350,17 @@ class VoiceoverSynthesizer(private val context: Context) {
         outFile: File,
         speechPitch: Float = 1.0f,
         isDeepPersona: Boolean = false,
+        skipShaping: Boolean = false,
     ) {
         val safePitch = speechPitch.coerceIn(0.65f, 1.45f)
-        val needsShaping = isDeepPersona || safePitch < 0.96f || safePitch > 1.04f
         val lowerMime = mimeType.lowercase()
         val isAlreadyWav = lowerMime.contains("wav") ||
             (bytes.size > 12 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte())
         if (isAlreadyWav) {
-            if (needsShaping && bytes.size > 44) {
+            if (!skipShaping && bytes.size > 44) {
                 val sampleRate = ByteBuffer.wrap(bytes, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceIn(8_000, 48_000)
                 val pcmCopy = bytes.copyOfRange(44, bytes.size)
-                val shaped = applyVoiceThicknessAndClarity(pcmCopy, sampleRate, safePitch, isDeepPersona)
+                val shaped = AudioVoiceProcessor.processVoicePcm16(pcmCopy, sampleRate, safePitch, isDeepPersona)
                 writePcm16MonoWav(shaped, sampleRate, outFile)
             } else {
                 FileOutputStream(outFile).use { it.write(bytes) }
@@ -369,100 +371,71 @@ class VoiceoverSynthesizer(private val context: Context) {
         // Parse PCM sample rate from mimeType (e.g. "audio/L16;codec=pcm;rate=24000")
         val rateMatch = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE).find(mimeType)
         val sampleRate = rateMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24_000
-        val processed = if (needsShaping) {
-            applyVoiceThicknessAndClarity(bytes, sampleRate, safePitch, isDeepPersona)
+        val processed = if (!skipShaping) {
+            AudioVoiceProcessor.processVoicePcm16(bytes, sampleRate, safePitch, isDeepPersona)
         } else {
             bytes
         }
         writePcm16MonoWav(processed, sampleRate, outFile)
     }
 
-    /**
-     * Shapes vocal body dynamically from thick/deep ("muta", speechPitch < 0.96)
-     * to thin/bright ("chikon", speechPitch > 1.04) using natural pitch resampling
-     * plus studio EQ and a soft peak limiter.
-     */
-    private fun applyVoiceThicknessAndClarity(
-        pcmBytes: ByteArray,
-        sampleRate: Int,
+    private fun processExistingWavFile(
+        srcWav: File,
+        dstWav: File,
         speechPitch: Float,
         isDeepPersona: Boolean,
-    ): ByteArray {
-        val srcSamples = pcmBytes.size / 2
-        if (srcSamples < 16) return pcmBytes
-        val srcBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+    ): Boolean {
+        val fmt = parseWavHeader(srcWav) ?: return false
+        val totalBytes = (srcWav.length() - fmt.dataOffset).toInt().coerceAtLeast(0)
+        val readSize = minOf(totalBytes, fmt.dataSize.takeIf { it > 0 } ?: totalBytes)
+        if (readSize < 64) return false
 
-        // 1. Subtle natural pitch shift via linear interpolation (keeps speech intelligible & human)
-        val resampleFactor = when {
-            speechPitch < 0.96f -> {
-                val thickness = ((0.96f - speechPitch) / 0.31f).coerceIn(0f, 1f)
-                1.0f - 0.14f * thickness // down to 0.86x (~-2.6 semitones deeper)
+        val rawBytes = ByteArray(readSize)
+        FileInputStream(srcWav).use { fis ->
+            fis.skip(fmt.dataOffset.toLong())
+            var readTotal = 0
+            while (readTotal < rawBytes.size) {
+                val r = fis.read(rawBytes, readTotal, rawBytes.size - readTotal)
+                if (r <= 0) break
+                readTotal += r
             }
-            speechPitch > 1.04f -> {
-                val thinness = ((speechPitch - 1.04f) / 0.41f).coerceIn(0f, 1f)
-                1.0f + 0.16f * thinness // up to 1.16x (~+2.6 semitones thinner/higher)
-            }
-            else -> 1.0f
         }
-
-        val outSamples = (srcSamples / resampleFactor).toInt().coerceAtLeast(16)
-        val outBytes = ByteArray(outSamples * 2)
-        val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN)
-
-        val alphaLow = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 195.0 / sampleRate)).toFloat()
-        val alphaThinHp = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 280.0 / sampleRate)).toFloat()
-        val alphaSmooth = (1.0 - kotlin.math.exp(-2.0 * Math.PI * 6200.0 / sampleRate)).toFloat()
-        var lowState = 0f
-        var thinLowState = 0f
-        var smoothState = 0f
-
-        val thicknessAmt = ((0.96f - speechPitch) / 0.31f).coerceIn(0f, 1f)
-        val thinnessAmt = ((speechPitch - 1.04f) / 0.41f).coerceIn(0f, 1f)
-        val bassBoost = if (speechPitch < 0.96f || isDeepPersona) {
-            maxOf(if (isDeepPersona) 0.56f else 0f, 0.42f + 0.72f * thicknessAmt)
+        // Convert to mono 16-bit PCM if the source WAV has multiple channels
+        val monoBytes = if (fmt.channels <= 1 && fmt.bitsPerSample == 16) {
+            rawBytes
         } else {
-            0f
-        }
-
-        for (i in 0 until outSamples) {
-            val raw = if (resampleFactor == 1.0f) {
-                srcBuf.getShort(i * 2).toFloat()
-            } else {
-                val pos = i * resampleFactor
-                val idx0 = pos.toInt().coerceIn(0, srcSamples - 1)
-                val idx1 = (idx0 + 1).coerceIn(0, srcSamples - 1)
-                val frac = pos - idx0
-                val s0 = srcBuf.getShort(idx0 * 2).toFloat()
-                val s1 = srcBuf.getShort(idx1 * 2).toFloat()
-                s0 + (s1 - s0) * frac
-            }
-
-            val shaped = when {
-                thinnessAmt > 0.01f -> {
-                    // Thin/bright ("chikon"): remove muddy low end & boost crisp upper-mid air
-                    thinLowState += alphaThinHp * (raw - thinLowState)
-                    val thinned = raw - thinLowState * (0.82f * thinnessAmt)
-                    smoothState += alphaSmooth * (thinned - smoothState)
-                    val air = thinned - smoothState
-                    thinned + air * (0.38f * thinnessAmt)
+            val bytesPerSample = (fmt.bitsPerSample / 8).coerceAtLeast(1)
+            val frames = rawBytes.size / (bytesPerSample * fmt.channels)
+            val out = ByteArray(frames * 2)
+            val srcBb = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val dstBb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until frames) {
+                val idx = i * fmt.channels * bytesPerSample
+                val sample = if (bytesPerSample >= 2 && idx + 1 < rawBytes.size) {
+                    srcBb.getShort(idx)
+                } else {
+                    (((rawBytes[idx].toInt() and 0xFF) - 128) shl 8).toShort()
                 }
-                bassBoost > 0f -> {
-                    // Thick/deep ("muta"): warm low chest boost & gentle high smoothing
-                    lowState += alphaLow * (raw - lowState)
-                    val warmed = raw + lowState * bassBoost
-                    smoothState += alphaSmooth * (warmed - smoothState)
-                    val smoothBlend = 0.22f + 0.16f * thicknessAmt
-                    warmed * (1f - smoothBlend) + smoothState * smoothBlend
-                }
-                else -> raw
+                dstBb.putShort(i * 2, sample)
             }
-
-            // Soft-clipping limiter keeps volume full without distortion
-            val norm = (shaped / 32768f).coerceIn(-1.5f, 1.5f)
-            val limited = kotlin.math.tanh(norm.toDouble() * 1.06).toFloat() * 31500f
-            outBuf.putShort(i * 2, limited.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+            out
         }
-        return outBytes
+        val shaped = AudioVoiceProcessor.processVoicePcm16(
+            pcmBytes = monoBytes,
+            sampleRate = fmt.sampleRate.coerceIn(8_000, 48_000),
+            speechPitch = speechPitch.coerceIn(0.65f, 1.45f),
+            isDeepPersona = isDeepPersona,
+        )
+        writePcm16MonoWav(shaped, fmt.sampleRate.coerceIn(8_000, 48_000), dstWav)
+        return dstWav.exists() && dstWav.length() > 128L
+    }
+
+    private fun isDeepMalePersona(persona: VoicePersona?): Boolean {
+        return persona == VoicePersona.DEEP_ROKTOBANDU_MALE ||
+            persona == VoicePersona.DEEP_CINEMATIC_MALE ||
+            persona == VoicePersona.DARK_MYSTERIOUS_MALE ||
+            persona == VoicePersona.ROYAL_HISTORICAL_MALE ||
+            persona == VoicePersona.POWERFUL_NARRATOR_MALE
     }
 
     private fun writePcm16MonoWav(pcmBytes: ByteArray, sampleRate: Int, outFile: File) {
@@ -553,6 +526,24 @@ class VoiceoverSynthesizer(private val context: Context) {
         } ?: false
 
         if (synthesized && wavFile.exists() && wavFile.length() > 128L) {
+            // Apply real pitch/thickness & broadcast clarity EQ to Android TTS fallback too!
+            val shapedTmp = File(wavFile.parentFile, "${wavFile.nameWithoutExtension}_shaped.wav")
+            val shapedOk = withContext(Dispatchers.IO) {
+                runCatching {
+                    processExistingWavFile(
+                        srcWav = wavFile,
+                        dstWav = shapedTmp,
+                        speechPitch = speechPitch,
+                        isDeepPersona = isDeepMalePersona(persona),
+                    )
+                }.getOrDefault(false)
+            }
+            if (shapedOk && shapedTmp.exists()) {
+                wavFile.delete()
+                shapedTmp.renameTo(wavFile)
+            } else {
+                shapedTmp.delete()
+            }
             val wavDuration = readWavDurationMs(wavFile)
             if (wavDuration > 400L) {
                 return SynthesizedAudioResult(
@@ -605,40 +596,77 @@ class VoiceoverSynthesizer(private val context: Context) {
 
         val cacheDir = File(context.cacheDir, "voice_previews").apply { mkdirs() }
         val langKey = effectiveTag.replace('-', '_').lowercase()
-        val previewFile = File(cacheDir, "r8_preview_v3_${persona.name.lowercase()}_${langKey}.wav")
+        val rawPreviewFile = File(cacheDir, "r8_raw_preview_v4_${persona.name.lowercase()}_${langKey}.wav")
+        val pitchBucket = (speechPitch.coerceIn(0.65f, 1.45f) * 100f).toInt()
+        val shapedPreviewFile = File(cacheDir, "r8_shaped_v4_${persona.name.lowercase()}_${langKey}_p${pitchBucket}.wav")
 
-        // Reuse cached preview if already synthesized with no custom style override
-        val useCache = styleDirection.isNullOrBlank() &&
-            engineSettings.pronunciationHint.isBlank() &&
-            previewFile.exists() && previewFile.length() > 1024L
-        if (useCache) {
-            playAudioFile(previewFile, engineSettings.voiceVolume)
-            return true
+        val isDefaultStyle = engineSettings.pronunciationHint.isBlank()
+        // If we have a cached RAW Gemini preview for this persona+language, reshape it in ~40ms
+        // so moving the মোটা ↔ চিকন slider gives INSTANT, genuinely audible tone feedback!
+        if (isDefaultStyle && rawPreviewFile.exists() && rawPreviewFile.length() > 1024L) {
+            val shapedOk = withContext(Dispatchers.IO) {
+                processExistingWavFile(
+                    srcWav = rawPreviewFile,
+                    dstWav = shapedPreviewFile,
+                    speechPitch = speechPitch,
+                    isDeepPersona = isDeepMalePersona(persona),
+                )
+            }
+            if (shapedOk) {
+                playAudioFile(shapedPreviewFile, engineSettings.voiceVolume)
+                return true
+            }
         }
 
-        val targetFile = if (styleDirection.isNullOrBlank() && engineSettings.pronunciationHint.isBlank()) {
-            previewFile
+        // Synthesize fresh preview from Gemini TTS (save unshaped raw base for instant tone slider changes)
+        val freshTarget = if (isDefaultStyle) {
+            rawPreviewFile
         } else {
             File(cacheDir, "preview_custom_${System.currentTimeMillis()}.wav")
         }
 
         val geminiResult = trySynthesizeWithGeminiTts(
             text = sampleText,
-            wavFile = targetFile,
+            wavFile = freshTarget,
             persona = persona,
             speechRate = speechRate,
-            speechPitch = speechPitch,
+            speechPitch = 1.0f, // Keep raw base neutral so our DSP pitch shifter scales cleanly in both directions!
             styleDirection = styleDirection,
             localeTag = effectiveTag,
             emotion = emotion,
             engineSettings = engineSettings,
+            skipShaping = isDefaultStyle,
         )
         if (geminiResult?.wavFile != null) {
-            playAudioFile(geminiResult.wavFile, engineSettings.voiceVolume)
+            val shapedOk = withContext(Dispatchers.IO) {
+                processExistingWavFile(
+                    srcWav = geminiResult.wavFile,
+                    dstWav = shapedPreviewFile,
+                    speechPitch = speechPitch,
+                    isDeepPersona = isDeepMalePersona(persona),
+                )
+            }
+            playAudioFile(if (shapedOk) shapedPreviewFile else geminiResult.wavFile, engineSettings.voiceVolume)
             return true
         }
 
-        speakLive(sampleText, effectiveTag, speechRate, speechPitch, persona)
+        // Fallback: synthesize via Android TTS to WAV and run real DSP shaping so preview ALWAYS matches video tone!
+        val fallbackRaw = File(cacheDir, "preview_tts_fallback_${System.currentTimeMillis()}.wav")
+        val ttsRes = synthesizeWithAndroidTts(
+            cleanText = sampleText,
+            wavFile = fallbackRaw,
+            localeTag = effectiveTag,
+            speechRate = speechRate,
+            speechPitch = speechPitch,
+            fallbackDurationMs = 4000L,
+            persona = persona,
+            trailingPauseMs = 150L,
+        )
+        if (ttsRes.wavFile != null) {
+            playAudioFile(ttsRes.wavFile, engineSettings.voiceVolume)
+        } else {
+            speakLive(sampleText, effectiveTag, speechRate, speechPitch, persona)
+        }
         return false
     }
 
@@ -923,20 +951,7 @@ class VoiceoverSynthesizer(private val context: Context) {
         }
 
         private fun resampleMono(src: ShortArray, srcRate: Int, dstRate: Int): ShortArray {
-            if (src.isEmpty() || srcRate <= 0 || srcRate == dstRate) return src
-            val outCount = ((src.size.toLong() * dstRate) / srcRate).toInt().coerceAtLeast(1)
-            val resampled = ShortArray(outCount)
-            val ratio = srcRate.toDouble() / dstRate.toDouble()
-            val lastIdx = src.lastIndex
-            for (i in 0 until outCount) {
-                val pos = i * ratio
-                val idx0 = pos.toInt().coerceIn(0, lastIdx)
-                val idx1 = (idx0 + 1).coerceAtMost(lastIdx)
-                val frac = pos - idx0
-                val v = src[idx0] + (src[idx1] - src[idx0]) * frac
-                resampled[i] = v.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-            }
-            return resampled
+            return AudioVoiceProcessor.resampleMonoHq(src, srcRate, dstRate)
         }
 
         fun parseWavHeader(file: File): WavFormat? {
