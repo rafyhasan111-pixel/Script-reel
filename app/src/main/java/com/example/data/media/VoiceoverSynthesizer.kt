@@ -47,6 +47,7 @@ data class SynthesizedAudioResult(
     val durationMs: Long,
     val usedTtsFile: Boolean,
     val usedGeminiVoice: Boolean = false,
+    val fallbackReason: String? = null,
 )
 
 class VoiceoverSynthesizer(private val context: Context) {
@@ -302,7 +303,10 @@ class VoiceoverSynthesizer(private val context: Context) {
 
                 val audioPart = response.candidates.firstOrNull()
                     ?.content?.parts?.filterIsInstance<InlineDataPart>()
-                    ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
+                    ?.firstOrNull {
+                        val m = it.mimeType.lowercase()
+                        m.startsWith("audio/") || m.contains("pcm") || m.contains("wav") || m.contains("mpeg")
+                    }
 
                 if (audioPart != null && audioPart.inlineData.size >= 256) {
                     val isDeepPersona = isDeepMalePersona(persona)
@@ -384,6 +388,7 @@ class VoiceoverSynthesizer(private val context: Context) {
         dstWav: File,
         speechPitch: Float,
         isDeepPersona: Boolean,
+        isFallbackTts: Boolean = false,
     ): Boolean {
         val fmt = parseWavHeader(srcWav) ?: return false
         val totalBytes = (srcWav.length() - fmt.dataOffset).toInt().coerceAtLeast(0)
@@ -425,13 +430,16 @@ class VoiceoverSynthesizer(private val context: Context) {
             sampleRate = fmt.sampleRate.coerceIn(8_000, 48_000),
             speechPitch = speechPitch.coerceIn(0.65f, 1.45f),
             isDeepPersona = isDeepPersona,
+            isFallbackTts = isFallbackTts,
         )
         writePcm16MonoWav(shaped, fmt.sampleRate.coerceIn(8_000, 48_000), dstWav)
         return dstWav.exists() && dstWav.length() > 128L
     }
 
     private fun isDeepMalePersona(persona: VoicePersona?): Boolean {
-        return persona == VoicePersona.DEEP_ROKTOBANDU_MALE ||
+        return persona == VoicePersona.MOTIVATIONAL_DEEP_MALE ||
+            persona == VoicePersona.MOTIVATIONAL_PASSION_MALE ||
+            persona == VoicePersona.DEEP_ROKTOBANDU_MALE ||
             persona == VoicePersona.DEEP_CINEMATIC_MALE ||
             persona == VoicePersona.DARK_MYSTERIOUS_MALE ||
             persona == VoicePersona.ROYAL_HISTORICAL_MALE ||
@@ -535,6 +543,7 @@ class VoiceoverSynthesizer(private val context: Context) {
                         dstWav = shapedTmp,
                         speechPitch = speechPitch,
                         isDeepPersona = isDeepMalePersona(persona),
+                        isFallbackTts = true,
                     )
                 }.getOrDefault(false)
             }
@@ -596,9 +605,9 @@ class VoiceoverSynthesizer(private val context: Context) {
 
         val cacheDir = File(context.cacheDir, "voice_previews").apply { mkdirs() }
         val langKey = effectiveTag.replace('-', '_').lowercase()
-        val rawPreviewFile = File(cacheDir, "r8_raw_preview_v4_${persona.name.lowercase()}_${langKey}.wav")
+        val rawPreviewFile = File(cacheDir, "r8_raw_preview_v5_${persona.name.lowercase()}_${langKey}.wav")
         val pitchBucket = (speechPitch.coerceIn(0.65f, 1.45f) * 100f).toInt()
-        val shapedPreviewFile = File(cacheDir, "r8_shaped_v4_${persona.name.lowercase()}_${langKey}_p${pitchBucket}.wav")
+        val shapedPreviewFile = File(cacheDir, "r8_shaped_v5_${persona.name.lowercase()}_${langKey}_p${pitchBucket}.wav")
 
         val isDefaultStyle = engineSettings.pronunciationHint.isBlank()
         // If we have a cached RAW Gemini preview for this persona+language, reshape it in ~40ms

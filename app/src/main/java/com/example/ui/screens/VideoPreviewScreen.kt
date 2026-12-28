@@ -1596,6 +1596,8 @@ private fun EditVoiceBottomSheet(
 
     val deepMaleSet = remember {
         listOf(
+            com.example.data.model.VoicePersona.MOTIVATIONAL_DEEP_MALE,
+            com.example.data.model.VoicePersona.MOTIVATIONAL_PASSION_MALE,
             com.example.data.model.VoicePersona.DEEP_ROKTOBANDU_MALE,
             com.example.data.model.VoicePersona.DEEP_CINEMATIC_MALE,
             com.example.data.model.VoicePersona.DARK_MYSTERIOUS_MALE,
@@ -1797,7 +1799,7 @@ private fun EditVoiceBottomSheet(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         if (previewingVoiceId == selectedPersona.name) "Stop Tone Preview"
-                        else "Listen with Current Tone ($toneTag)"
+                        else "Listen (${selectedPersona.geminiVoiceName} • $toneTag)"
                     )
                 }
             }

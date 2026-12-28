@@ -31,6 +31,7 @@ object AudioVoiceProcessor {
         sampleRate: Int,
         speechPitch: Float,
         isDeepPersona: Boolean,
+        isFallbackTts: Boolean = false,
     ): ByteArray {
         val sampleCount = pcmBytes.size / 2
         if (sampleCount < 32 || sampleRate < 8_000) return pcmBytes
@@ -46,6 +47,7 @@ object AudioVoiceProcessor {
             sampleRate = sampleRate,
             speechPitch = speechPitch.coerceIn(0.65f, 1.45f),
             isDeepPersona = isDeepPersona,
+            isFallbackTts = isFallbackTts,
         )
 
         val outBytes = ByteArray(shaped.size * 2)
@@ -62,6 +64,7 @@ object AudioVoiceProcessor {
         sampleRate: Int,
         speechPitch: Float,
         isDeepPersona: Boolean,
+        isFallbackTts: Boolean,
     ): FloatArray {
         if (input.size < 32) return input
 
@@ -69,27 +72,37 @@ object AudioVoiceProcessor {
         val thickness = ((0.96f - speechPitch) / 0.31f).coerceIn(0f, 1f)
         val thinness = ((speechPitch - 1.04f) / 0.41f).coerceIn(0f, 1f)
 
-        // Effective pitch ratio:
-        // - Deep male personas naturally sit at least slightly deeper even near neutral slider
-        // - Extra Deep ("মোটা", 0.65..0.72) drops down to ~0.77x (-4.5 semitones!)
-        // - Thin ("চিকন", 1.32..1.45) lifts up to ~1.24x (+3.7 semitones!)
-        val pitchRatio = when {
-            thickness > 0.01f -> 1.0f - 0.23f * thickness
-            thinness > 0.01f -> 1.0f + 0.24f * thinness
-            isDeepPersona -> 0.93f
+        // True motivational bass-baritone pitch curve:
+        // - 1.00 (Normal)     -> 1.00x ( 0.0 semitones)
+        // - 0.84 (Deep)       -> 0.84x (-3.0 semitones — clearly deeper male!)
+        // - 0.72 (Heavy Bass) -> 0.74x (-5.2 semitones — booming motivational male!)
+        // - 0.65 (Ultra Bass) -> 0.69x (-6.4 semitones — movie-trailer deep!)
+        // - 1.32 (Thin)       -> 1.24x (+3.7 semitones — clearly thin/bright!)
+        // - 1.45 (Extra Thin) -> 1.32x (+4.8 semitones)
+        val basePitchRatio = when {
+            thickness > 0.01f -> 1.0f - 0.31f * thickness
+            thinness > 0.01f -> 1.0f + 0.32f * thinness
+            isDeepPersona -> 0.88f
             else -> 1.0f
         }
 
+        // Android fallback TTS (especially Bengali) often defaults to a higher-pitched voice;
+        // pull it deeper automatically when a deep male persona is selected.
+        val pitchRatio = if (isFallbackTts && isDeepPersona && thinness < 0.05f) {
+            min(basePitchRatio, 0.74f)
+        } else {
+            basePitchRatio
+        }
+
         // Tempo compensation keeps speech natural & authoritative instead of sluggish or chipmunk-fast
-        // (For deep voices, keeping ~4% natural gravitas slowdown feels cinematic and real.)
         val targetTempoAfterPitch = when {
-            pitchRatio < 0.99f -> (1.0f - 0.06f * thickness).coerceIn(0.92f, 1.0f)
+            pitchRatio < 0.99f -> (1.0f - 0.07f * thickness).coerceIn(0.91f, 1.0f)
             pitchRatio > 1.01f -> (1.0f + 0.04f * thinness).coerceIn(1.0f, 1.05f)
             else -> 1.0f
         }
 
         val pitched = if (abs(pitchRatio - 1.0f) > 0.015f) {
-            val wsolaFactor = (pitchRatio / targetTempoAfterPitch).coerceIn(0.65f, 1.45f)
+            val wsolaFactor = (pitchRatio / targetTempoAfterPitch).coerceIn(0.60f, 1.50f)
             // Time-stretch first so resampling by pitchRatio lands at targetTempoAfterPitch
             val stretched = if (abs(wsolaFactor - 1.0f) > 0.02f && input.size > (sampleRate * 0.09f).toInt()) {
                 wsolaTimeStretch(input, sampleRate, speedFactor = wsolaFactor)
@@ -110,35 +123,37 @@ object AudioVoiceProcessor {
             input.copyOf()
         }
 
-        // Studio broadcast EQ chain (eliminates mud & keeps Bengali/English consonants crystal clear!)
+        // Studio broadcast EQ chain (rich masculine chest bass + zero mud + razor-sharp diction!)
         var eq = pitched
         when {
             thinness > 0.01f -> {
                 // Thin / Bright ("চিকন"): gently lift HPF to shed chest weight + crisp upper-mid air
-                val hpFreq = 120.0 + 145.0 * thinness
+                val hpFreq = 125.0 + 150.0 * thinness
                 eq = applyBiquad(eq, Biquad.highPass(sampleRate.toDouble(), hpFreq, 0.707))
-                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 240.0, 0.9, -2.5 * thinness))
-                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 3800.0, 0.9, 1.6 + 2.2 * thinness))
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 240.0, 0.9, -2.8 * thinness))
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 3800.0, 0.9, 1.8 + 2.4 * thinness))
             }
             thickness > 0.01f || isDeepPersona -> {
-                val depth = max(thickness, if (isDeepPersona) 0.42f else 0f)
-                // Clean sub-bass rumble below 65 Hz so deep voice sounds powerful, NOT muddy
-                eq = applyBiquad(eq, Biquad.highPass(sampleRate.toDouble(), 65.0, 0.707))
-                // Broadcast chest warmth at 135 Hz
-                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 135.0, 0.85, 2.8 + 4.2 * depth))
-                // Cut boxy mud at 370 Hz so deep voice never sounds muffled
-                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 370.0, 1.1, -(1.6 + 2.0 * depth)))
-                // Crisp vocal intelligibility presence at 3.2 kHz (clear বাংলা/English words!)
-                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 3200.0, 0.9, 2.2 + 1.5 * depth))
+                val depth = max(thickness, if (isDeepPersona) 0.55f else 0f)
+                // Keep real deep male fundamentals (80-120 Hz) while removing sub-55 Hz rumble
+                eq = applyBiquad(eq, Biquad.highPass(sampleRate.toDouble(), 55.0, 0.707))
+                // Booming radio/motivational chest bass at 118 Hz
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 118.0, 0.85, 3.6 + 4.0 * depth))
+                // Warm masculine lower-mid body at 220 Hz
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 220.0, 1.0, 1.0 + 1.2 * depth))
+                // Cut boxy mud at 400 Hz so deep voice stays powerful, NOT muffled
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 400.0, 1.2, -(2.0 + 1.6 * depth)))
+                // Crisp motivational consonant bite at 3.0 kHz (clear বাংলা/English words!)
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 3000.0, 0.9, 2.5 + 1.5 * depth))
             }
             else -> {
-                eq = applyBiquad(eq, Biquad.highPass(sampleRate.toDouble(), 65.0, 0.707))
-                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 3200.0, 0.9, 1.6))
+                eq = applyBiquad(eq, Biquad.highPass(sampleRate.toDouble(), 60.0, 0.707))
+                eq = applyBiquad(eq, Biquad.peaking(sampleRate.toDouble(), 3200.0, 0.9, 1.8))
             }
         }
 
-        // Loudness normalize gently toward -1.2 dBFS (0.87 peak) with soft-knee limiting (zero clipping!)
-        normalizeAndSoftLimit(eq, targetPeak = 0.87f, maxGain = 3.2f)
+        // Loudness normalize gently toward -1.0 dBFS (0.89 peak) with soft-knee limiting (zero clipping!)
+        normalizeAndSoftLimit(eq, targetPeak = 0.89f, maxGain = 3.5f)
         return eq
     }
 

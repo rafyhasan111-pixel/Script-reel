@@ -87,7 +87,7 @@ class CustomVoiceStore(private val context: Context) {
                 mode = CustomVoiceMode.MATCH_VOICE_STYLE,
                 matchedPersonaName = VoicePersona.DEEP_ROKTOBANDU_MALE.name,
                 matchedRate = 0.90f,
-                matchedPitch = 0.84f,
+                matchedPitch = 0.76f,
                 styleSummary = "Very deep, warm, velvety Bengali male bass tone (studio match)",
                 stylePromptHint = "extremely deep, warm, velvety bass-baritone Bangladeshi Bengali male studio narrator with rich low chest resonance, calm poised radio confidence, crisp standard Bangla diction, sincere warmth, and thoughtful pauses",
                 durationMs = durationMs,
@@ -160,7 +160,7 @@ class CustomVoiceStore(private val context: Context) {
 
     companion object {
         private const val KEY_PROFILES = "saved_voice_profiles_json"
-        private const val KEY_SEEDED_ROKTOBANDU = "seeded_roktobandu_v3"
+        private const val KEY_SEEDED_ROKTOBANDU = "seeded_roktobandu_v4"
         private const val BUNDLED_ROKTOBANDU_ID = "bundled_roktobandu_voice"
     }
 }

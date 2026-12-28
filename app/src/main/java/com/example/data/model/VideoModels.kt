@@ -57,6 +57,28 @@ enum class VoicePersona(
     val preferFemaleTts: Boolean = false,
 ) {
     // ── PREMIUM MALE VOICES (each backed by a real Gemini 3.1 Flash TTS voice) ──
+    MOTIVATIONAL_DEEP_MALE(
+        displayName = "Motivational Deep Male",
+        genderTag = "Male",
+        styleLabel = "Heavy Bass • Motivational",
+        geminiVoiceName = "Algenib",
+        stylePromptHint = "extremely deep, heavy, powerful, gravelly bass-baritone male motivational speaker with booming chest resonance, commanding authority, inspiring passion, crisp Bengali and English diction, dramatic pauses, and close condenser microphone warmth",
+        isPrimary = true,
+        defaultRate = 0.91f,
+        defaultPitch = 0.72f,
+        preferFemaleTts = false,
+    ),
+    MOTIVATIONAL_PASSION_MALE(
+        displayName = "Passionate Motivator Male",
+        genderTag = "Male",
+        styleLabel = "Energetic • Deep Male",
+        geminiVoiceName = "Fenrir",
+        stylePromptHint = "deep, bold, passionate, high-impact male motivational speaker with energetic conviction, strong chest projection, crisp Bangla and English clarity, and powerful rhythm",
+        isPrimary = true,
+        defaultRate = 0.95f,
+        defaultPitch = 0.78f,
+        preferFemaleTts = false,
+    ),
     DEEP_ROKTOBANDU_MALE(
         displayName = "Deep Warm Male (RoktoBandu)",
         genderTag = "Male",
@@ -65,7 +87,7 @@ enum class VoicePersona(
         stylePromptHint = "extremely deep, warm, velvety bass-baritone Bangladeshi Bengali male studio narrator with rich low chest resonance, poised radio confidence, clear standard Bangla diction, gentle heartfelt emotion, and calm thoughtful pauses",
         isPrimary = true,
         defaultRate = 0.90f,
-        defaultPitch = 0.84f,
+        defaultPitch = 0.76f,
         preferFemaleTts = false,
     ),
     DEEP_CINEMATIC_MALE(
@@ -76,7 +98,7 @@ enum class VoicePersona(
         stylePromptHint = "very deep, rich, slow and controlled cinematic documentary narrator ideal for The 48 Laws of Power",
         isPrimary = true,
         defaultRate = 0.90f,
-        defaultPitch = 0.88f,
+        defaultPitch = 0.78f,
         preferFemaleTts = false,
     ),
     DARK_MYSTERIOUS_MALE(

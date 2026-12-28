@@ -163,13 +163,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceLanguage = MutableStateFlow(VoiceLanguageOption.AUTO)
     val voiceLanguage: StateFlow<VoiceLanguageOption> = _voiceLanguage.asStateFlow()
 
-    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.DEEP_ROKTOBANDU_MALE)
+    private val _selectedVoicePersona = MutableStateFlow(VoicePersona.MOTIVATIONAL_DEEP_MALE)
     val selectedVoicePersona: StateFlow<VoicePersona> = _selectedVoicePersona.asStateFlow()
 
-    private val _speechRate = MutableStateFlow(0.90f)
+    private val _speechRate = MutableStateFlow(0.91f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
-    private val _speechPitch = MutableStateFlow(0.84f)
+    private val _speechPitch = MutableStateFlow(0.72f)
     val speechPitch: StateFlow<Float> = _speechPitch.asStateFlow()
 
     private val _isRevoicing = MutableStateFlow(false)
@@ -717,15 +717,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val isPower48 = settings.is48LawsCinematicMode ||
             _visualStyle.value == VisualStyle.POWER_48_LAWS ||
             StoryboardGenerator.detectPower48Laws(text)
+        val lower = text.lowercase()
+        val isMotivational = listOf(
+            "motivat", "inspire", "success", "discipline", "mindset", "power", "hustle", "goal", "life",
+            "মোটিভেশন", "সফল", "জীবন", "মনোবল", "পরিশ্রম", "স্বপ্ন", "শক্তি", "সাহস",
+        ).any { it in lower }
         return when {
-            isPower48 -> listOf(VoicePersona.DEEP_CINEMATIC_MALE, VoicePersona.DARK_MYSTERIOUS_MALE)
+            isMotivational -> listOf(VoicePersona.MOTIVATIONAL_DEEP_MALE, VoicePersona.MOTIVATIONAL_PASSION_MALE)
+            isPower48 -> listOf(VoicePersona.MOTIVATIONAL_DEEP_MALE, VoicePersona.DEEP_CINEMATIC_MALE)
             _voiceLanguage.value == VoiceLanguageOption.ENGLISH_GB ->
-                listOf(VoicePersona.BRITISH_DOCUMENTARY_MALE, VoicePersona.BRITISH_DOCUMENTARY_FEMALE)
+                listOf(VoicePersona.BRITISH_DOCUMENTARY_MALE, VoicePersona.MOTIVATIONAL_DEEP_MALE)
             _voiceLanguage.value == VoiceLanguageOption.ENGLISH_US ->
-                listOf(VoicePersona.DEEP_CINEMATIC_MALE, VoicePersona.AMERICAN_DOCUMENTARY_MALE)
+                listOf(VoicePersona.MOTIVATIONAL_DEEP_MALE, VoicePersona.AMERICAN_DOCUMENTARY_MALE)
             _voiceToneStyle.value == VoiceToneStyle.CALM ->
-                listOf(VoicePersona.CALM_NARRATOR_MALE, VoicePersona.CALM_NARRATOR_FEMALE)
-            else -> listOf(VoicePersona.DEEP_CINEMATIC_MALE, VoicePersona.DARK_MYSTERIOUS_MALE)
+                listOf(VoicePersona.DEEP_ROKTOBANDU_MALE, VoicePersona.CALM_NARRATOR_MALE)
+            else -> listOf(VoicePersona.MOTIVATIONAL_DEEP_MALE, VoicePersona.DEEP_ROKTOBANDU_MALE)
         }
     }
 
@@ -2324,6 +2330,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     is48LawsCinematicMode = project.isPower48Theme || _voiceEngineSettings.value.is48LawsCinematicMode,
                 )
 
+                var aiScenes = 0
                 for ((idx, scene) in scenes.withIndex()) {
                     _revoiceStatusText.value = "Updating voice ${idx + 1}/${scenes.size} (${persona.displayName})…"
                     _revoiceProgress.value = 0.05f + 0.90f * (idx.toFloat() / scenes.size.coerceAtLeast(1))
@@ -2340,6 +2347,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         emotion = scene.narrationEmotion,
                         engineSettings = engineSettings,
                     )
+                    if (audio.usedGeminiVoice) aiScenes++
                     updatedScenes.add(
                         scene.copy(
                             voiceoverWavPath = audio.wavFile?.absolutePath ?: scene.voiceoverWavPath,
@@ -2364,7 +2372,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 _speechPitch.value = speechPitch
                 _revoiceProgress.value = 1f
                 _revoiceStatusText.value = "Done!"
-                _sceneEditMessage.value = "Voice updated to ${persona.displayName}"
+                _sceneEditMessage.value = if (aiScenes > 0) {
+                    "Updated with AI Deep Voice (${persona.geminiVoiceName}) • $aiScenes/${scenes.size} scenes"
+                } else {
+                    "Updated with Deep-Shaped Device Voice (AI TTS unavailable — check internet)"
+                }
                 onComplete()
             } catch (e: CancellationException) {
                 throw e
